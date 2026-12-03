@@ -131,8 +131,9 @@ export interface ExecuteOverrides {
   sessionProjection?: RelaySessionProjection
   /**
    * Replaces the automation HTTP MCP bind for this execution — used by the queue
-   * scheduler's dedicated MCP route. The caller must not dispose it when the
-   * dispatcher's `finally` already does.
+   * scheduler's dedicated MCP route. The scheduling round disposes its own bind
+   * in a round-level `finally`; dispatcher `finally` is an idempotent backstop when
+   * the driver ran.
    */
   c3McpBinding?: { servers: Record<string, RemoteMcpServer>; dispose(): void } | null
 }

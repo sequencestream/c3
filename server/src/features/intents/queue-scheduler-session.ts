@@ -92,6 +92,9 @@ export async function runSchedulingAgentRound(workspacePath: string): Promise<vo
     if (schedulingRoundNeedsFallback(tickId, workspacePath)) {
       await fallbackRound(workspacePath)
     }
+    // Release this round's token on every exit path (including pre-driver relay
+    // failures). Driver `finally` may have disposed already; this call is idempotent.
+    binding.dispose()
   }
 }
 

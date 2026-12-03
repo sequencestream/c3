@@ -152,6 +152,22 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
     expect(await probeToken('round-token-1')).toBe(404)
   })
 
+  it('disposes the round token even when fallback dispatch pass rejects', async () => {
+    const relay = await import('../automations/relay-session.js')
+    vi.mocked(relay.runRelaySession).mockResolvedValue({
+      ok: false,
+      error: 'driver blew up',
+      sessionId: null,
+    })
+    const workflow = await import('./workflow.js')
+    vi.mocked(workflow.runQueueSchedulingDispatchPass).mockRejectedValueOnce(
+      new Error('persist failed'),
+    )
+    const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
+    await expect(runSchedulingAgentRound(wsA)).rejects.toThrow('persist failed')
+    expect(await probeToken('round-token-1')).toBe(404)
+  })
+
   it('disposes when relay fails before the driver (cursor_cli_missing)', async () => {
     const relay = await import('../automations/relay-session.js')
     vi.mocked(relay.runRelaySession).mockResolvedValue({

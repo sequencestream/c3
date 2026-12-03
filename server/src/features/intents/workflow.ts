@@ -58,6 +58,7 @@ import {
   getAutomationConcurrency,
   getDefaultMainBranch,
   getGitBranchMode,
+  getQueueAutoMergeEnabled,
   getSddEnabled,
   getSpecMachineApprovalEnabled,
   getSpecReviewRequired,
@@ -98,6 +99,12 @@ import {
   executeWaitUserInvolve,
   recordFailure,
 } from './queue-outcome-actions.js'
+import {
+  ensureQueueSchedulingLoop,
+  resetQueueSchedulingForTests,
+  startQueueSchedulingLoop,
+  stopQueueSchedulingLoop,
+} from './queue-scheduler.js'
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -341,6 +348,10 @@ class QueueController {
       specInFlight: [...this.specInFlight.keys()],
       relayRuns: probeRelayRunFacts(intents ?? [], this.hooks, now),
       relayInFlight: [...this.relayInFlight.keys()],
+      // Hygiene ticks project facts and maintenance actions only — dispatch and
+      // kernel merge move to the per-round scheduling agent.
+      autonomousDispatch: false,
+      kernelAutoMerge: false,
     })
 
     this.decisions = output.decisions
@@ -348,6 +359,148 @@ class QueueController {
     persistNewDecisions(this.workspacePath, output, now)
     this.execute(output.actions, now)
     this.project(output, control)
+  }
+
+  /**
+   * Scheduling round dispatch: run the kernel with work-starting actions enabled
+   * but without kernel-initiated merge (merge is only via scheduling MCP).
+   */
+  async runSchedulingDispatchPass(): Promise<readonly QueueAction[]> {
+    if (this.disposed) return []
+    const now = Date.now()
+    const tickId = randomUUID()
+    const control = getQueueControl(this.workspacePath)
+    if (control.state === 'idle') return []
+
+    let intents: Intent[] | null
+    try {
+      intents = isStoreAvailable() ? listIntents(this.workspacePath) : null
+    } catch {
+      intents = null
+    }
+    if (!intents) return []
+    if (intents) sweepMergeGrants(this.workspacePath, intents)
+
+    const sddEnabled = getSddEnabled(this.workspacePath)
+    const output = reconcileQueue({
+      now,
+      tickId,
+      workspacePath: this.workspacePath,
+      control,
+      snapshotOk: true,
+      intents: intents.map((r) => toFact(r, this.workspacePath, sddEnabled)),
+      runs: probeRunFacts(intents, now, this.hooks, this.awaitingSince),
+      meta: getQueueIntentMeta(this.workspacePath),
+      inFlight: this.inFlightIntentIds,
+      gitBranchMode: getGitBranchMode(this.workspacePath),
+      defaultMainBranch: getDefaultMainBranch(this.workspacePath) ?? null,
+      deliveries: deliveryGateFacts(this.workspacePath),
+      sddEnabled,
+      specReviewRequired: getSpecReviewRequired(this.workspacePath),
+      machineApprovalEnabled: getSpecMachineApprovalEnabled(this.workspacePath),
+      automationConcurrency: getAutomationConcurrency(this.workspacePath),
+      specRuns: probeSpecRunFacts(intents, this.hooks, now),
+      specInFlight: [...this.specInFlight.keys()],
+      relayRuns: probeRelayRunFacts(intents, this.hooks, now),
+      relayInFlight: [...this.relayInFlight.keys()],
+      autonomousDispatch: true,
+      kernelAutoMerge: false,
+    })
+
+    persistNewDecisions(this.workspacePath, output, now)
+    this.execute(output.actions, now)
+    this.project(output, control)
+    return output.actions
+  }
+
+  /** Execute one MCP-requested merge for a queue-reviewed intent. */
+  async runSchedulingMerge(
+    intentId: string,
+  ): Promise<{ ok: boolean; detail: string; outcome?: 'merged' | 'failed' | 'skipped' }> {
+    const req = getIntent(intentId)
+    if (!req) return { ok: false, detail: 'intent_not_found', outcome: 'skipped' }
+    const intentRoot = resolveWorkspaceRoot(req.workspaceName) ?? req.workspaceName
+    if (intentRoot !== this.workspacePath) {
+      return { ok: false, detail: 'intent_workspace_mismatch', outcome: 'skipped' }
+    }
+    if (!req.automate) {
+      return { ok: false, detail: 'intent_not_in_queue', outcome: 'skipped' }
+    }
+    if (!getQueueAutoMergeEnabled(this.workspacePath)) {
+      return { ok: false, detail: 'queue_auto_merge_disabled', outcome: 'skipped' }
+    }
+    const control = getQueueControl(this.workspacePath)
+    if (control.state !== 'running') {
+      return { ok: false, detail: 'queue_not_running', outcome: 'skipped' }
+    }
+    if (this.relayInFlight.has(intentId)) {
+      return { ok: false, detail: 'merge_already_in_flight', outcome: 'skipped' }
+    }
+    const now = Date.now()
+    const tickId = randomUUID()
+    let intents: Intent[] | null
+    try {
+      intents = isStoreAvailable() ? listIntents(this.workspacePath) : null
+    } catch {
+      intents = null
+    }
+    if (!intents) {
+      return { ok: false, detail: 'intent_snapshot_unavailable', outcome: 'skipped' }
+    }
+    sweepMergeGrants(this.workspacePath, intents)
+    const sddEnabled = getSddEnabled(this.workspacePath)
+    const output = reconcileQueue({
+      now,
+      tickId,
+      workspacePath: this.workspacePath,
+      control,
+      snapshotOk: true,
+      intents: intents.map((r) => toFact(r, this.workspacePath, sddEnabled)),
+      runs: probeRunFacts(intents, now, this.hooks, this.awaitingSince),
+      meta: getQueueIntentMeta(this.workspacePath),
+      inFlight: this.inFlightIntentIds,
+      gitBranchMode: getGitBranchMode(this.workspacePath),
+      defaultMainBranch: getDefaultMainBranch(this.workspacePath) ?? null,
+      deliveries: deliveryGateFacts(this.workspacePath),
+      sddEnabled,
+      specReviewRequired: getSpecReviewRequired(this.workspacePath),
+      machineApprovalEnabled: getSpecMachineApprovalEnabled(this.workspacePath),
+      automationConcurrency: getAutomationConcurrency(this.workspacePath),
+      specRuns: probeSpecRunFacts(intents, this.hooks, now),
+      specInFlight: [...this.specInFlight.keys()],
+      relayRuns: probeRelayRunFacts(intents, this.hooks, now),
+      relayInFlight: [...this.relayInFlight.keys()],
+      autonomousDispatch: false,
+      kernelAutoMerge: true,
+    })
+    const mergeAction = output.actions.find(
+      (a): a is Extract<QueueAction, { kind: 'merge_prs' }> =>
+        a.kind === 'merge_prs' && a.intentId === intentId,
+    )
+    if (!mergeAction) {
+      const row = output.decisions.find((d) => d.intentId === intentId)
+      const detail = row?.detail?.trim() || row?.reason || 'merge_not_authorized'
+      return { ok: false, detail, outcome: 'skipped' }
+    }
+    persistNewDecisions(this.workspacePath, output, now)
+    this.execute([mergeAction], now)
+    const relay = this.relayInFlight.get(intentId)
+    if (!relay) {
+      return { ok: false, detail: 'merge_not_started', outcome: 'skipped' }
+    }
+    await relay
+    const meta = getQueueIntentMetaById(intentId)
+    if (meta.mergePhase === 'completed') {
+      return { ok: true, detail: 'merged', outcome: 'merged' }
+    }
+    if (meta.mergePhase === 'handed_back') {
+      return {
+        ok: false,
+        detail: meta.mergeDetail?.trim() || 'merge_handed_back',
+        outcome: 'failed',
+      }
+    }
+    return { ok: false, detail: `merge_phase_${meta.mergePhase}`, outcome: 'skipped' }
   }
 
   // ── Action dispatch ───────────────────────────────────────────────────────
@@ -649,12 +802,14 @@ export function startWorkflow(
   c.status.startedAt = control.startedAt ?? now
   c.status.state = 'running'
   void c.request()
+  startQueueSchedulingLoop(workspacePath)
   return c.status
 }
 
 /** Stop the queue for a project (aborts the current dev run, returns to idle). */
 export function stopWorkflow(workspacePath: string): WorkflowStatus {
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  stopQueueSchedulingLoop(root)
   setQueueControl(root, { state: 'idle', startedAt: null, forceSkipped: [] })
   const c = controllers.get(root)
   if (c) c.stop()
@@ -678,6 +833,7 @@ export function resumeWorkflow(workspacePath: string): WorkflowStatus {
   setQueueControl(workspacePath, { ...control, state: 'running' })
   const c = controllerFor(workspacePath)
   void c.request()
+  ensureQueueSchedulingLoop(workspacePath)
   return c.status
 }
 
@@ -739,6 +895,7 @@ export function markQueueDirty(workspacePath: string): Promise<void> | undefined
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
   const c = controllers.get(root)
   if (!c) return undefined
+  ensureQueueSchedulingLoop(root)
   return c.request()
 }
 
@@ -788,6 +945,10 @@ export function startQueueTickLoop(tickMs = QUEUE_TICK_MS): void {
   if (tickTimer !== null) return
   tickTimer = setInterval(() => {
     for (const workspacePath of resolveActiveQueueRoots()) {
+      const control = getQueueControl(workspacePath)
+      if (control.state === 'running') {
+        ensureQueueSchedulingLoop(workspacePath)
+      }
       void controllerFor(workspacePath)
         .request()
         .catch((err) => console.error('[c3:queue] tick 失败:', err))
@@ -817,6 +978,7 @@ export async function reconcileQueuesOnStartup(hooks: WorkflowHooks): Promise<nu
     await controllerFor(workspacePath, hooks)
       .request()
       .catch((err) => console.error(`[c3:queue] 启动对账失败 (${workspacePath}):`, err))
+    ensureQueueSchedulingLoop(workspacePath)
   }
   return workspaces.length
 }
@@ -826,13 +988,45 @@ export async function reconcileQueuesOnStartup(hooks: WorkflowHooks): Promise<nu
  * those starts in turn). Lets a test assert on the settled world rather than on
  * a timer.
  */
+/** Scheduling MCP: one full dispatch pass (no kernel merge). */
+export async function runQueueSchedulingDispatchPass(
+  workspacePath: string,
+): Promise<readonly QueueAction[]> {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const c = controllers.get(root)
+  if (!c) return []
+  return c.runSchedulingDispatchPass()
+}
+
+/** Scheduling MCP: merge one intent when workspace auto-merge is on. */
+export async function runQueueSchedulingMerge(
+  workspacePath: string,
+  intentId: string,
+): Promise<{ ok: boolean; detail: string; outcome?: 'merged' | 'failed' | 'skipped' }> {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const c = controllers.get(root)
+  if (!c) return { ok: false, detail: 'queue_not_active' }
+  return c.runSchedulingMerge(intentId)
+}
+
 export async function settleQueueForTests(workspacePath: string): Promise<void> {
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
   const c = controllers.get(root)
   if (!c) return
   await c.request()
-  await c.settleRuns()
+  for (let i = 0; i < 10; i++) {
+    await c.runSchedulingDispatchPass()
+    await c.settleRuns()
+  }
+}
+
+/** Hygiene + scheduling dispatch without waiting on in-flight runs (test aid). */
+export async function dispatchQueueForTests(workspacePath: string): Promise<void> {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const c = controllers.get(root)
+  if (!c) return
   await c.request()
+  await c.runSchedulingDispatchPass()
 }
 
 /** Test hook: drop every controller and stop the loop. */
@@ -840,4 +1034,5 @@ export function resetWorkflowForTests(): void {
   stopQueueTickLoop()
   for (const c of controllers.values()) c.dispose()
   controllers.clear()
+  resetQueueSchedulingForTests()
 }

@@ -54,6 +54,8 @@ workspace-setting 按工作区名称持有一份独立配置。缺失或部分�
 
 队列同时开发的意图数上限缺省 2、最小 1,只约束自动派发的开发会话。共享检出有效并发恒为 1(见 [RM-A12](../core/intent-management.md))。规格阶段不计入。人工与外部启动不按此配额拒绝。调低不取消在途。
 
+「队列自动合并 MR」缺省关,仅按工作区保存。关闭时队列仍可建 MR、评审与修复,但不发起意图 MR 的自动合并;开启后由调度工具 Agent 经 MCP 提议、服务端再次校验后执行,交付 MR 不在此列(见 [intent-management](../core/intent-management.md) 队列合并规则)。
+
 ### 会话保存
 
 工作区独立持有历史会话保留期,清理范围、缺省与运行保护见 [session-cleanup](../core/session-cleanup.md)。

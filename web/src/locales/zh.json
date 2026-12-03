@@ -3781,6 +3781,15 @@
         "field": {
           "label": "并发开发意图数"
         }
+      },
+      "queueAutoMerge": {
+        "title": {
+          "label": "自动化队列自动合并 MR"
+        },
+        "hint": "默认关闭:队列可创建 MR、评审与修复,合入由人工完成。开启后,每轮调度工具 Agent 可在服务端校验通过后,经 MCP 合并队列评审签发的意图 MR;交付 MR 永不自动合并。",
+        "toggle": {
+          "label": "允许调度 Agent 自动合并队列 MR"
+        }
       }
     },
     "consensus": {

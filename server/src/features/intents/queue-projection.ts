@@ -23,6 +23,7 @@ import {
   latestQueueDecisionByIntent,
   type QueueControlRow,
 } from './queue-store.js'
+import { getSchedulerNextRoundAt, getSchedulingSessionId } from './queue-scheduler-state.js'
 
 // ---------------------------------------------------------------------------
 // WorkflowStatus
@@ -97,6 +98,8 @@ export interface QueueDetailView {
   state: WorkflowStatus['state']
   tickId: string
   nextWakeupAt: number | null
+  nextSchedulerRoundAt: number | null
+  schedulingSessionId: string | null
   items: QueueIntentView[]
 }
 
@@ -170,5 +173,12 @@ export function buildQueueDetail(
       }
     })
 
-  return { state: live.state, tickId: live.tickId, nextWakeupAt: live.nextWakeupAt, items }
+  return {
+    state: live.state,
+    tickId: live.tickId,
+    nextWakeupAt: live.nextWakeupAt,
+    nextSchedulerRoundAt: getSchedulerNextRoundAt(workspacePath),
+    schedulingSessionId: getSchedulingSessionId(workspacePath),
+    items,
+  }
 }

@@ -73,6 +73,11 @@ import { setAutomationHttpMcp } from './features/automations/dispatcher.js'
 import { createAutomationMcp, AUTOMATION_MCP_PATH } from './transport/automation-mcp/index.js'
 import { createRobotMcp, ROBOT_MCP_PATH, type RobotMcpDeps } from './transport/robot-mcp/index.js'
 import { createAdvisorMcp, ADVISOR_MCP_PATH } from './transport/advisor-mcp/index.js'
+import {
+  createQueueSchedulerMcp,
+  QUEUE_SCHEDULER_MCP_PATH,
+} from './transport/queue-scheduler-mcp/index.js'
+import { wireQueueSchedulerMcp } from './features/intents/queue-scheduler-session.js'
 import { createAdvisorApproval } from './features/intents/advisor-approval.js'
 import {
   createIntentMcp,
@@ -1025,6 +1030,10 @@ export async function startServer(opts: ServerOptions): Promise<void> {
   // Bound per consultation; loopback-guarded + per-consultation token inside the
   // handler. Before the SPA catch-all, same as the other MCP routes.
   app.all(ADVISOR_MCP_PATH, (c) => advisorMcp.handler(c))
+
+  const queueSchedulerMcp = createQueueSchedulerMcp(`http://127.0.0.1:${opts.port}`)
+  wireQueueSchedulerMcp(queueSchedulerMcp)
+  app.all(QUEUE_SCHEDULER_MCP_PATH, (c) => queueSchedulerMcp.handler(c))
 
   // PUBLIC external MCP endpoint. Deliberately NOT under `/internal`: it carries
   // no loopback guard and no per-run token, because its callers are agents c3

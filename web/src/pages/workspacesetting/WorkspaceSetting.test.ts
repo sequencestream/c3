@@ -1473,6 +1473,17 @@ describe('WorkspaceSetting.vue — automation tab', () => {
     expect(payload.maxRoundsPerStage).toBe(14)
     expect(payload.devSkill).toBe('/my-skill')
   })
+
+  it('can turn off queue auto-merge after it was enabled', async () => {
+    const w = mountWs(cfg({ queueAutoMergeEnabled: true }))
+    const toggle = w.find('[data-testid="queue-auto-merge-enabled"]').element as HTMLInputElement
+    expect(toggle.checked).toBe(true)
+    await w.find('[data-testid="queue-auto-merge-enabled"]').setValue(false)
+    await w.find(SAVE.automation).trigger('click')
+    const emitted = w.emitted('save') as [WorkspaceSettingType][]
+    expect(emitted).toBeTruthy()
+    expect(emitted[0][0].queueAutoMergeEnabled).toBe(false)
+  })
 })
 
 describe('WorkspaceSetting.vue — optional spec review', () => {

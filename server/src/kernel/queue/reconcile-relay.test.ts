@@ -656,6 +656,24 @@ describe('the auto-merge trigger', () => {
     expect(decisionFor(out, 'r')?.reason).toBe('pr_merging')
   })
 
+  it('does not emit merge_prs when kernelAutoMerge is false', () => {
+    const out = reconcileQueue(
+      input({
+        kernelAutoMerge: false,
+        intents: [
+          relayIntent({
+            id: 'r',
+            reviewStatus: 'approved',
+            reviewSessionId: 'rev-1',
+            mergeAuthorized: true,
+          }),
+        ],
+      }),
+    )
+    expect(mergeAction(out, 'r')).toBeNull()
+    expect(decisionFor(out, 'r')?.detail).toContain('调度 Agent')
+  })
+
   it('a persisted in-flight attempt recovers read-only, never re-sends', () => {
     const out = reconcileQueue(
       input({

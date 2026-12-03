@@ -90,6 +90,13 @@ vi.mock('./queue-store.js', () => {
   }
 })
 
+vi.mock('./queue-scheduler.js', () => ({
+  startQueueSchedulingLoop: vi.fn(),
+  stopQueueSchedulingLoop: vi.fn(),
+  ensureQueueSchedulingLoop: vi.fn(),
+  resetQueueSchedulingForTests: vi.fn(),
+}))
+
 vi.mock('../../kernel/config/index.js', () => ({
   getDefaultMainBranch: vi.fn(() => 'main'),
   getSessionAgentId: vi.fn(() => null),
@@ -101,6 +108,7 @@ vi.mock('../../kernel/config/index.js', () => ({
   getSpecReviewRequired: vi.fn(() => true),
   getSpecMachineApprovalEnabled: vi.fn(() => false),
   getAutomationConcurrency: vi.fn(() => 2),
+  getQueueAutoMergeEnabled: vi.fn(() => false),
 }))
 
 vi.mock('./worktree.js', () => ({
@@ -211,6 +219,7 @@ import {
   startWorkflow,
   stopWorkflow,
   pauseWorkflow,
+  resumeWorkflow,
   unparkIntent,
   forceSkipIntent,
   getQueueDetail,
@@ -218,6 +227,7 @@ import {
   markQueueDirty,
   isIntentDrivenByWorkflow,
   settleQueueForTests,
+  dispatchQueueForTests,
   resetWorkflowForTests,
   queueWorkspaceRoot,
 } from './workflow.js'
@@ -1011,8 +1021,10 @@ describe('automation controller — in-flight run ownership', () => {
     )
 
     startWorkflow(proj, hooks, 1)
-    // Await only the reconcile PASS — not the run it starts, which is held open.
+    // Hygiene tick alone no longer launches; the scheduling dispatch pass does.
     await markQueueDirty(proj)
+    const { runQueueSchedulingDispatchPass } = await import('./workflow.js')
+    await runQueueSchedulingDispatchPass(proj)
 
     expect(isIntentDrivenByWorkflow(proj, 'D')).toBe(true)
     // …but any other intent, or a workspace with no controller, is "manual".
@@ -1072,6 +1084,16 @@ describe('queue driver — manual control', () => {
 
     expect(hooks.runDevTurn).not.toHaveBeenCalled()
     expect(getWorkflowStatus(proj).state).toBe('paused')
+  })
+
+  it('resume restarts the scheduling loop', async () => {
+    const sched = await import('./queue-scheduler.js')
+    vi.mocked(sched.ensureQueueSchedulingLoop).mockClear()
+    const hooks = hooksBag()
+    startWorkflow(proj, hooks, 1)
+    pauseWorkflow(proj)
+    resumeWorkflow(proj)
+    expect(sched.ensureQueueSchedulingLoop).toHaveBeenCalledWith(proj)
   })
 
   it('force-skip removes an intent from selection without completing it', async () => {
@@ -1185,6 +1207,10 @@ describe('queue driver — worktree dependency merge auto-recovery', () => {
     vi.mocked(gitRecentLog).mockResolvedValue('')
     vi.mocked(judgeCompletion).mockResolvedValue({ verdict: 'stuck', reason: 'x' })
     vi.mocked(runCheckpointConsensus).mockResolvedValue(null)
+    vi.mocked(createWorktree).mockReturnValue({
+      worktreePath: '/tmp/wt',
+      branchName: 'intent/wt',
+    })
   })
 
   it('auto-recovers the parked dependent once its dep PR merges, then re-runs every gate', async () => {
@@ -1226,12 +1252,11 @@ describe('queue driver — worktree dependency merge auto-recovery', () => {
         id: 'A',
         status: 'done',
         prs: fakeIntentPrs('merged'),
-        branchName: 'intent/A',
         automate: false,
       }),
       child,
     ])
-    await settleQueueForTests(proj)
+    await dispatchQueueForTests(proj)
 
     // The kernel auto-recovered the dependent — the same five fields a manual
     // unpark clears — and the queue page projection reflects it.

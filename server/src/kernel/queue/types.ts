@@ -635,7 +635,32 @@ export interface QueueReconcileInput {
   relayRuns: readonly QueueRelayRunFact[]
   /** Intents the kernel currently holds an in-flight RELAY run for. */
   relayInFlight: readonly string[]
+  /**
+   * When `false`, the pass never emits work-starting actions (launch/resume/spec/
+   * relay). Hygiene ticks pass `false`; the per-round scheduling agent's dispatch
+   * pass passes `true`. Defaults to `true` so pure kernel tests need no change.
+   */
+  autonomousDispatch?: boolean
+  /**
+   * When `false`, the pass never emits `merge_prs` — merge is only via scheduling
+   * MCP (after the workspace auto-merge opt-in). Defaults to `true` for kernel
+   * tests; production ticks pass `false`.
+   */
+  kernelAutoMerge?: boolean
 }
+
+/** Work-starting action kinds suppressed on hygiene-only ticks. */
+export const QUEUE_DISPATCH_ACTION_KINDS = [
+  'launch',
+  'resume',
+  'attach',
+  'launch_spec',
+  'launch_spec_review',
+  'machine_approve_spec',
+  'launch_review',
+  'launch_fix',
+  'merge_prs',
+] as const
 
 /** Liveness of one spec-phase session (authoring or review). */
 export interface QueueSpecRunFact {

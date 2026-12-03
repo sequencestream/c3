@@ -4,7 +4,7 @@
 
 **领域。** intent-management · agent-session · permission-gateway · git。
 
-本流程是 [意图 → 开发](flow-intent-to-development.md) 的队列路径,复用同一套运行循环与闸门;规则见 [intent-management](../domains/core/intent-management.md)。它是 `RM-R9` 的显式 opt-in 例外,且仍受监督(`RM-A9`、`C-SEC-3`)。与 [自动化执行](flow-automation-execution.md) 无关。队列靠节拍全量对账前进,事件只标脏([ADR-0031](../architecture/adr/0031-deterministic-queue-reconcile-kernel.md))。
+本流程是 [意图 → 开发](flow-intent-to-development.md) 的队列路径,复用同一套运行循环与闸门;规则见 [intent-management](../domains/core/intent-management.md)。它是 `RM-R9` 的显式 opt-in 例外,且仍受监督(`RM-A9`、`C-SEC-3`)。与 [自动化执行](flow-automation-execution.md) 无关。确定性对账 tick 只做事实投影与维护动作;派工与(可选的)意图 MR 合并由每轮独立的工具 Agent 调度会话经 MCP 提议、服务端闸门执行。队列仍在运行且有待跟踪意图时,每轮结束后等待 60 秒再开下一轮;工作区可单独开启「队列自动合并 MR」(默认关)。事件只标脏([ADR-0031](../architecture/adr/0031-deterministic-queue-reconcile-kernel.md))。
 
 ## 流程图
 
@@ -36,12 +36,15 @@ flowchart TD
     RL -- 是 --> REV[Review]
     REV --> RS{结论}
     RS -- 无结论 --> FAIL
-    RS -- approved --> MG{队列可合并?}
-    MG -- 否 --> P
-    MG -- 是 --> MRG[merge]
-    MRG -- 全部 merged --> P
-    MRG -- 否 --> HB[交回人]
-    HB --> P
+    RS -- approved --> P
+    SCH[调度轮 MCP] --> DISP[run_dispatch_pass]
+    DISP --> P
+    SCH --> MRG{工作区自动合并?}
+    MRG -- 否 --> SCH
+    MRG -- 是 --> MERGE[merge_intent_prs]
+    MERGE -- 成功 --> SCH
+    MERGE -- 失败 --> HB[交回人]
+    HB --> SCH
     RS -- rejected --> RB{预算耗尽?}
     RB -- 是 --> PARKX[park]
     RB -- 否 --> FIX[Fix]

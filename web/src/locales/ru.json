@@ -3785,11 +3785,11 @@
       },
       "queueAutoMerge": {
         "title": {
-          "label": "Queue auto-merge MRs"
+          "label": "Автослияние MR очереди"
         },
-        "hint": "When off (default), the automation queue may review and fix intent merge requests but leaves merging to you. When on, each scheduling round's tool agent may merge queue-reviewed intent PRs via MCP after server checks.",
+        "hint": "По умолчанию выкл.: очередь создаёт MR, ревьюит и чинит, слияние — вручную. Если вкл., на каждом раунде планировщика инструментальный агент после проверки на сервере может сливать одобренные очередью MR намерений через MCP; MR доставки не сливаются автоматически.",
         "toggle": {
-          "label": "Let the scheduling agent auto-merge queue MRs"
+          "label": "Разрешить агенту планировщика автослияние MR очереди"
         }
       }
     },

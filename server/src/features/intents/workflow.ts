@@ -58,6 +58,7 @@ import {
   getAutomationConcurrency,
   getDefaultMainBranch,
   getGitBranchMode,
+  getQueueAutoMergeEnabled,
   getSddEnabled,
   getSpecMachineApprovalEnabled,
   getSpecReviewRequired,
@@ -99,6 +100,7 @@ import {
   recordFailure,
 } from './queue-outcome-actions.js'
 import {
+  ensureQueueSchedulingLoop,
   resetQueueSchedulingForTests,
   startQueueSchedulingLoop,
   stopQueueSchedulingLoop,
@@ -412,9 +414,28 @@ class QueueController {
   }
 
   /** Execute one MCP-requested merge for a queue-reviewed intent. */
-  async runSchedulingMerge(intentId: string): Promise<{ ok: boolean; detail: string }> {
+  async runSchedulingMerge(
+    intentId: string,
+  ): Promise<{ ok: boolean; detail: string; outcome?: 'merged' | 'failed' | 'skipped' }> {
     const req = getIntent(intentId)
-    if (!req) return { ok: false, detail: 'intent_not_found' }
+    if (!req) return { ok: false, detail: 'intent_not_found', outcome: 'skipped' }
+    const intentRoot = resolveWorkspaceRoot(req.workspaceName) ?? req.workspaceName
+    if (intentRoot !== this.workspacePath) {
+      return { ok: false, detail: 'intent_workspace_mismatch', outcome: 'skipped' }
+    }
+    if (!req.automate) {
+      return { ok: false, detail: 'intent_not_in_queue', outcome: 'skipped' }
+    }
+    if (!getQueueAutoMergeEnabled(this.workspacePath)) {
+      return { ok: false, detail: 'queue_auto_merge_disabled', outcome: 'skipped' }
+    }
+    const control = getQueueControl(this.workspacePath)
+    if (control.state !== 'running') {
+      return { ok: false, detail: 'queue_not_running', outcome: 'skipped' }
+    }
+    if (this.relayInFlight.has(intentId)) {
+      return { ok: false, detail: 'merge_already_in_flight', outcome: 'skipped' }
+    }
     const now = Date.now()
     const action: Extract<QueueAction, { kind: 'merge_prs' }> = {
       kind: 'merge_prs',
@@ -442,8 +463,23 @@ class QueueController {
       action,
       now,
     )
-    await this.settleRuns()
-    return { ok: true, detail: 'merge_dispatched' }
+    const relay = this.relayInFlight.get(intentId)
+    if (!relay) {
+      return { ok: false, detail: 'merge_not_started', outcome: 'skipped' }
+    }
+    await relay
+    const meta = getQueueIntentMetaById(intentId)
+    if (meta.mergePhase === 'completed') {
+      return { ok: true, detail: 'merged', outcome: 'merged' }
+    }
+    if (meta.mergePhase === 'handed_back') {
+      return {
+        ok: false,
+        detail: meta.mergeDetail?.trim() || 'merge_handed_back',
+        outcome: 'failed',
+      }
+    }
+    return { ok: false, detail: `merge_phase_${meta.mergePhase}`, outcome: 'skipped' }
   }
 
   // ── Action dispatch ───────────────────────────────────────────────────────
@@ -776,6 +812,7 @@ export function resumeWorkflow(workspacePath: string): WorkflowStatus {
   setQueueControl(workspacePath, { ...control, state: 'running' })
   const c = controllerFor(workspacePath)
   void c.request()
+  ensureQueueSchedulingLoop(workspacePath)
   return c.status
 }
 
@@ -837,6 +874,7 @@ export function markQueueDirty(workspacePath: string): Promise<void> | undefined
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
   const c = controllers.get(root)
   if (!c) return undefined
+  ensureQueueSchedulingLoop(root)
   return c.request()
 }
 
@@ -915,6 +953,7 @@ export async function reconcileQueuesOnStartup(hooks: WorkflowHooks): Promise<nu
     await controllerFor(workspacePath, hooks)
       .request()
       .catch((err) => console.error(`[c3:queue] 启动对账失败 (${workspacePath}):`, err))
+    ensureQueueSchedulingLoop(workspacePath)
   }
   return workspaces.length
 }
@@ -938,7 +977,7 @@ export async function runQueueSchedulingDispatchPass(
 export async function runQueueSchedulingMerge(
   workspacePath: string,
   intentId: string,
-): Promise<{ ok: boolean; detail: string }> {
+): Promise<{ ok: boolean; detail: string; outcome?: 'merged' | 'failed' | 'skipped' }> {
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
   const c = controllers.get(root)
   if (!c) return { ok: false, detail: 'queue_not_active' }

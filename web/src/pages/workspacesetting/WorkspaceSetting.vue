@@ -921,7 +921,7 @@ function buildTabPayload(
     case 'automation': {
       payload.automationEnabled = src.automationEnabled
       payload.automationConcurrency = src.automationConcurrency
-      if (src.queueAutoMergeEnabled) payload.queueAutoMergeEnabled = true
+      payload.queueAutoMergeEnabled = src.queueAutoMergeEnabled === true
       break
     }
     case 'defaultAgent': {

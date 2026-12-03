@@ -36,12 +36,15 @@ flowchart TD
     RL -- 是 --> REV[Review]
     REV --> RS{结论}
     RS -- 无结论 --> FAIL
-    RS -- approved --> MG{队列可合并?}
-    MG -- 否 --> P
-    MG -- 是 --> MRG[merge]
-    MRG -- 全部 merged --> P
-    MRG -- 否 --> HB[交回人]
-    HB --> P
+    RS -- approved --> P
+    SCH[调度轮 MCP] --> DISP[run_dispatch_pass]
+    DISP --> P
+    SCH --> MRG{工作区自动合并?}
+    MRG -- 否 --> SCH
+    MRG -- 是 --> MERGE[merge_intent_prs]
+    MERGE -- 成功 --> SCH
+    MERGE -- 失败 --> HB[交回人]
+    HB --> SCH
     RS -- rejected --> RB{预算耗尽?}
     RB -- 是 --> PARKX[park]
     RB -- 否 --> FIX[Fix]

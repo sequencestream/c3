@@ -45,6 +45,28 @@ describe('queue scheduler round', () => {
     expect(getSchedulingSessionId(ws)?.startsWith('queue-scheduler-')).toBe(true)
   })
 
+  it('ensureQueueSchedulingLoop restarts after a drained queue stopped the loop', async () => {
+    const store = await import('./store.js')
+    vi.mocked(store.listIntents).mockReturnValue([])
+    const {
+      ensureQueueSchedulingLoop,
+      setSchedulingAgentRoundRunnerForTests,
+      runDeterministicSchedulingRound,
+    } = await import('./queue-scheduler.js')
+    const runner = vi.fn(async () => runDeterministicSchedulingRound(ws))
+    setSchedulingAgentRoundRunnerForTests(runner)
+    ensureQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).not.toHaveBeenCalled()
+
+    vi.mocked(store.listIntents).mockReturnValue([
+      { id: 'i1', automate: true, status: 'todo', title: 't', reviewStatus: null, prs: [] },
+    ] as never)
+    ensureQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+  })
+
   it('schedules the next round 60s after start', async () => {
     const {
       runDeterministicSchedulingRound,

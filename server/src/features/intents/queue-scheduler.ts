@@ -56,6 +56,11 @@ class QueueSchedulingLoop {
     return getSchedulerNextRoundAt(this.workspacePath)
   }
 
+  /** Whether a round is scheduled or executing (used to avoid duplicate loop starts). */
+  get active(): boolean {
+    return this.roundInFlight || this.timer !== null
+  }
+
   private scheduleRound(delayMs: number): void {
     const at = this.clock() + delayMs
     setSchedulerNextRoundAt(this.workspacePath, delayMs > 0 ? at : null)
@@ -151,6 +156,17 @@ function loopFor(workspaceRef: string, clock: Clock = Date.now): QueueScheduling
 }
 
 export function startQueueSchedulingLoop(workspaceRef: string): void {
+  loopFor(workspaceRef).start()
+}
+
+/** Start the scheduling loop when the queue is running and idle, without resetting an active round. */
+export function ensureQueueSchedulingLoop(workspaceRef: string): void {
+  const key = loopKey(workspaceRef)
+  const control = getQueueControl(key)
+  if (control.state !== 'running') return
+  if (!hasTrackedQueueIntents(key)) return
+  const existing = loops.get(key)
+  if (existing?.active) return
   loopFor(workspaceRef).start()
 }
 

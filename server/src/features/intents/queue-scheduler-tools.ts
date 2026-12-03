@@ -8,6 +8,7 @@ import { getQueueAutoMergeEnabled } from '../../kernel/config/index.js'
 import { appendQueueDecisions } from './queue-store.js'
 import { mergeAuthorized, mergeRecoveryPending } from './merge-authority.js'
 import { getQueueIntentMetaById } from './queue-store.js'
+import { resolveWorkspaceRoot } from '../../state.js'
 import { getIntent, listIntents } from './store.js'
 import { markSchedulingRoundSettled, recordRoundDecision } from './queue-scheduler-state.js'
 
@@ -101,13 +102,26 @@ export function buildQueueSchedulerTools(scope: QueueSchedulerScope): QueueSched
       }
       const intent = getIntent(intentId)
       if (!intent) return err('intent_not_found')
+      const wsRoot = resolveWorkspaceRoot(ws) ?? ws
+      const intentRoot = resolveWorkspaceRoot(intent.workspaceName) ?? intent.workspaceName
+      if (intentRoot !== wsRoot) return err('intent_workspace_mismatch')
+      if (!intent.automate) return err('intent_not_in_queue')
       const meta = getQueueIntentMetaById(intentId)
       if (!mergeAuthorized(intent, meta)) {
         return err('merge_not_authorized')
       }
       const { runQueueSchedulingMerge } = await import('./workflow.js')
       const result = await runQueueSchedulingMerge(ws, intentId)
-      return result.ok ? ok({ accepted: true, intentId }) : err(result.detail)
+      if (result.ok) {
+        return ok({ accepted: true, intentId, outcome: result.outcome ?? 'merged' })
+      }
+      return err(
+        JSON.stringify({
+          accepted: false,
+          detail: result.detail,
+          outcome: result.outcome ?? 'failed',
+        }),
+      )
     },
   }
 

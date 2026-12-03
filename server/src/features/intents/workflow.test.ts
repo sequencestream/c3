@@ -93,6 +93,7 @@ vi.mock('./queue-store.js', () => {
 vi.mock('./queue-scheduler.js', () => ({
   startQueueSchedulingLoop: vi.fn(),
   stopQueueSchedulingLoop: vi.fn(),
+  ensureQueueSchedulingLoop: vi.fn(),
   resetQueueSchedulingForTests: vi.fn(),
 }))
 
@@ -218,6 +219,7 @@ import {
   startWorkflow,
   stopWorkflow,
   pauseWorkflow,
+  resumeWorkflow,
   unparkIntent,
   forceSkipIntent,
   getQueueDetail,
@@ -1082,6 +1084,16 @@ describe('queue driver — manual control', () => {
 
     expect(hooks.runDevTurn).not.toHaveBeenCalled()
     expect(getWorkflowStatus(proj).state).toBe('paused')
+  })
+
+  it('resume restarts the scheduling loop', async () => {
+    const sched = await import('./queue-scheduler.js')
+    vi.mocked(sched.ensureQueueSchedulingLoop).mockClear()
+    const hooks = hooksBag()
+    startWorkflow(proj, hooks, 1)
+    pauseWorkflow(proj)
+    resumeWorkflow(proj)
+    expect(sched.ensureQueueSchedulingLoop).toHaveBeenCalledWith(proj)
   })
 
   it('force-skip removes an intent from selection without completing it', async () => {

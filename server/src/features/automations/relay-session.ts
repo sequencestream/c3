@@ -23,7 +23,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Automation, ModeToken, VendorId } from '@ccc/shared/protocol'
-import { execute, type RelaySessionProjection } from './dispatcher.js'
+import { execute, type ExecuteOverrides, type RelaySessionProjection } from './dispatcher.js'
 
 /** Everything one relay phase needs to execute. */
 export interface RelaySessionSpec {
@@ -58,6 +58,11 @@ export interface RelaySessionSpec {
    * elsewhere, in which case a fresh one is minted here.
    */
   executionId?: string
+  /**
+   * Scheduler MCP bind for this relay turn; the dispatcher disposes it on exit.
+   * Do not call `dispose` in the caller's `finally`.
+   */
+  c3McpBinding?: ExecuteOverrides['c3McpBinding']
   /** Called once, with the real session id the vendor bound. */
   onSessionBound?: (sessionId: string) => void
 }
@@ -131,7 +136,11 @@ export async function runRelaySession(spec: RelaySessionSpec): Promise<RelaySess
         }
       },
       undefined,
-      { cwd: spec.cwd, sessionProjection: spec.projection },
+      {
+        cwd: spec.cwd,
+        sessionProjection: spec.projection,
+        ...(spec.c3McpBinding ? { c3McpBinding: spec.c3McpBinding } : {}),
+      },
     )
   } catch (err) {
     ok = false

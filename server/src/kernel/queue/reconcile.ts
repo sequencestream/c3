@@ -48,6 +48,7 @@ import type {
 } from './types.js'
 import {
   AUTO_RECOVERABLE_PARK_REASONS,
+  QUEUE_DISPATCH_ACTION_KINDS,
   QUEUE_MAX_REVIEW_FIX,
   QUEUE_MAX_SPEC_REWORK,
   QUEUE_PERMISSION_WAIT_MS,
@@ -190,6 +191,7 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
    * every exit reports positions built the one way.
    */
   let eligibleOrder: readonly QueueIntentFact[] = []
+  const dispatchKinds = new Set<string>(QUEUE_DISPATCH_ACTION_KINDS)
   const finish = (
     state: QueueProjectedState,
     actions: QueueAction[],
@@ -197,10 +199,14 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
     current: { intentId: string | null; sessionId: string | null; awaitingPermission: boolean },
   ): QueueReconcileOutput => {
     stampQueuePositions(decisions, eligibleOrder)
+    const filtered =
+      input.autonomousDispatch === false
+        ? actions.filter((a) => !dispatchKinds.has(a.kind))
+        : actions
     return {
       tickId,
       state,
-      actions,
+      actions: filtered,
       decisions,
       nextWakeupAt: wakeups.length > 0 ? Math.min(...wakeups) : now + QUEUE_TICK_MS,
       currentIntentId: current.intentId,
@@ -836,6 +842,7 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
       now,
       meta: metaOf(intent.id),
       alive: (id: string | null) => !!id && relayAlive.get(id) === true,
+      kernelAutoMerge: input.kernelAutoMerge !== false,
     })
     if (verdict.needsSlot && (relaySlots <= 0 || relayStarted !== null)) {
       relayVerdictOf.set(intent.id, {
@@ -1003,6 +1010,7 @@ function evaluateRelayPhase(
     now: number
     meta: QueueIntentMeta
     alive: (sessionId: string | null) => boolean
+    kernelAutoMerge: boolean
   },
 ): RelayVerdict {
   const wait = (
@@ -1092,8 +1100,15 @@ function evaluateRelayPhase(
     if (intent.mergeRecovery) {
       return startMerge(true, '发现执行中的合并记录,先只读核对 forge 结果')
     }
-    if (intent.mergeAuthorized) {
+    if (intent.mergeAuthorized && ctx.kernelAutoMerge) {
       return startMerge(false, '队列评审已通过且凭据有效,自动合并本意图的活跃 PR')
+    }
+    if (intent.mergeAuthorized && !ctx.kernelAutoMerge) {
+      return wait(
+        'pr_review_waiting',
+        '评审已通过,等待调度 Agent 或人工合并',
+        intent.reviewSessionId,
+      )
     }
     // Unreachable through `relayEngaged`, which drops an approved intent from the
     // candidate set. Kept as a defensive no-op so a future caller cannot make an

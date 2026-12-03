@@ -242,7 +242,7 @@ const TAB_FIELDS: Record<WsTab, (keyof WorkspaceSetting)[]> = {
     'fastSpecMaxLines',
   ],
   skillRepos: ['skillRepos'],
-  automation: ['automationEnabled', 'automationConcurrency'],
+  automation: ['automationEnabled', 'automationConcurrency', 'queueAutoMergeEnabled'],
   sessions: ['sessionRetentionDays'],
   observability: [],
   externalMcp: [],
@@ -384,6 +384,7 @@ function buildSeed(
     sessionRetentionDays: config?.sessionRetentionDays ?? 15,
     automationEnabled: config?.automationEnabled ?? true,
     automationConcurrency: config?.automationConcurrency ?? DEFAULT_AUTOMATION_CONCURRENCY,
+    queueAutoMergeEnabled: config?.queueAutoMergeEnabled === true,
     // Absent ⇒ '' ⇒ "inherit the system default". Rendered as the leading option, and
     // never filled with the inherited value: storing that would turn a live
     // inheritance into a frozen copy the next system change would not reach.
@@ -920,6 +921,7 @@ function buildTabPayload(
     case 'automation': {
       payload.automationEnabled = src.automationEnabled
       payload.automationConcurrency = src.automationConcurrency
+      if (src.queueAutoMergeEnabled) payload.queueAutoMergeEnabled = true
       break
     }
     case 'defaultAgent': {
@@ -1770,6 +1772,23 @@ const parkRecoveryRateText = computed(() => {
               data-testid="automation-concurrency"
             />
           </div>
+        </section>
+
+        <section class="project-config-section">
+          <p class="project-config-section-title">
+            {{ t('workspaceSetting.automation.queueAutoMerge.title.label') }}
+          </p>
+          <p class="project-config-hint">
+            {{ t('workspaceSetting.automation.queueAutoMerge.hint') }}
+          </p>
+          <label class="project-config-toggle">
+            <input
+              v-model="draft.queueAutoMergeEnabled"
+              type="checkbox"
+              data-testid="queue-auto-merge-enabled"
+            />
+            {{ t('workspaceSetting.automation.queueAutoMerge.toggle.label') }}
+          </label>
         </section>
       </div>
 

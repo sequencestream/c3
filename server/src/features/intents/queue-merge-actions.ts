@@ -33,7 +33,11 @@ import type {
   QueueMergePhase,
   QueuePrIdentity,
 } from '../../kernel/queue/index.js'
-import { getForgeOverride, getGitBranchMode } from '../../kernel/config/index.js'
+import {
+  getForgeOverride,
+  getGitBranchMode,
+  getQueueAutoMergeEnabled,
+} from '../../kernel/config/index.js'
 import { getForgePrLinkFacts, mergeForgePr } from '../../git.js'
 import { mergeDenial, orderedActivePrs } from './merge-authority.js'
 import { completeIntentOnPrsMerged } from './pr-merge-completion.js'
@@ -75,6 +79,12 @@ export async function runMergePhase(
   // strand an attempt whose result is still unknown.
   if (action.recover) {
     await reconcileAfterAttempt(ctx, fresh, meta.mergeGrant, '发现未完成的合并记录')
+    return
+  }
+
+  if (!getQueueAutoMergeEnabled(ctx.workspacePath)) {
+    console.log(`[c3:queue]「${fresh.title}」工作区未开启队列自动合并,跳过 forge 调用`)
+    ctx.requestPass()
     return
   }
 

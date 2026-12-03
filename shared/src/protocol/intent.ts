@@ -1063,6 +1063,10 @@ export interface QueueDetail {
   /** Id of the reconcile pass this projection came from; `''` before the first. */
   tickId: string
   nextWakeupAt: number | null
+  /** When the next per-round scheduling agent is due; `null` when not scheduled. */
+  nextSchedulerRoundAt?: number | null
+  /** Latest scheduling agent session id for audit; `null` when idle. */
+  schedulingSessionId?: string | null
   items: QueueIntentDetail[]
 }
 

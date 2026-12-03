@@ -129,6 +129,12 @@ export interface ExecuteOverrides {
    * own session list. A saved automation omits this and is unchanged.
    */
   sessionProjection?: RelaySessionProjection
+  /**
+   * Replaces the automation HTTP MCP bind for this execution — used by the queue
+   * scheduler's dedicated MCP route. The caller must not dispose it when the
+   * dispatcher's `finally` already does.
+   */
+  c3McpBinding?: { servers: Record<string, RemoteMcpServer>; dispose(): void } | null
 }
 
 /**
@@ -791,6 +797,7 @@ async function executeLlmPrompt(
       launchAgent,
       effectiveCwd,
       overrides?.sessionProjection,
+      overrides?.c3McpBinding,
     )
     clearTimeout(timeoutTimer)
     return
@@ -806,6 +813,7 @@ async function executeLlmPrompt(
       launchAgent,
       effectiveCwd,
       overrides?.sessionProjection,
+      overrides?.c3McpBinding,
     )
     clearTimeout(timeoutTimer)
     return
@@ -845,8 +853,9 @@ async function executeLlmPrompt(
   // descriptors into the Claude SDK HTTP config, and dispose the token in `finally`
   // so the tools cannot be called after this execution ends.
   const selectedC3Mcp = hasSelectedC3McpTool(automation.toolAllowlist ?? [])
-  const c3Binding =
-    selectedC3Mcp && automationHttpMcp
+  const c3Binding = overrides?.c3McpBinding
+    ? overrides.c3McpBinding
+    : selectedC3Mcp && automationHttpMcp
       ? automationHttpMcp.bind({
           workspacePath: resolveRegisteredWorkspaceRoot(automation.workspaceName)!,
           executionId: logId,
@@ -1006,7 +1015,9 @@ async function executeLlmPrompt(
 function bindAutomationC3Mcp(
   automation: Automation,
   logId: string,
+  override?: ExecuteOverrides['c3McpBinding'],
 ): { servers: Record<string, RemoteMcpServer>; dispose(): void } | null {
+  if (override) return override
   if (!automationHttpMcp) return null
   if (!hasSelectedC3McpTool(automation.toolAllowlist ?? [])) return null
   return automationHttpMcp.bind({
@@ -1123,6 +1134,7 @@ async function executeCodexLlmPrompt(
   agent: AgentConfig,
   cwd: string,
   projection?: RelaySessionProjection,
+  c3McpOverride?: ExecuteOverrides['c3McpBinding'],
 ): Promise<void> {
   const policy: CodexPolicy =
     typeof automation.mode === 'object'
@@ -1151,7 +1163,7 @@ async function executeCodexLlmPrompt(
   // When c3 tools are selected, codex receives the SAME loopback HTTP descriptor
   // the other vendors get; the read/write authorization rules are unchanged — the
   // route only makes the tools visible.
-  const c3Binding = bindAutomationC3Mcp(automation, logId)
+  const c3Binding = bindAutomationC3Mcp(automation, logId, c3McpOverride ?? undefined)
   const startOptions: DriverStartOptions = {
     prompt,
     cwd,
@@ -1216,6 +1228,7 @@ async function executeCursorLlmPrompt(
   agent: AgentConfig,
   cwd: string,
   projection?: RelaySessionProjection,
+  c3McpOverride?: ExecuteOverrides['c3McpBinding'],
 ): Promise<void> {
   if (!resolveVendorCli('cursor')) {
     updateLog(logId, {
@@ -1234,7 +1247,7 @@ async function executeCursorLlmPrompt(
   const driverEnvOverrides = apiKey
     ? { ...(envOverrides ?? {}), CURSOR_API_KEY: apiKey }
     : envOverrides
-  const c3Binding = bindAutomationC3Mcp(automation, logId)
+  const c3Binding = bindAutomationC3Mcp(automation, logId, c3McpOverride ?? undefined)
   const startOptions: DriverStartOptions = {
     prompt,
     cwd,

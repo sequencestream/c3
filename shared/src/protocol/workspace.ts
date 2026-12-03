@@ -265,6 +265,14 @@ export interface WorkspaceSetting {
    */
   automationConcurrency?: number
   /**
+   * Per-workspace opt-in for the automation queue to merge intent MRs/PRs that
+   * passed queue-driven review. When off (default), review may complete but merge
+   * stays with a human or a scheduling-round MCP action after this is turned on.
+   * Only queue-issued review credentials are honored; delivery PRs and manual
+   * reviews are out of scope. Absent / non-boolean ⇒ off (normalized on read).
+   */
+  queueAutoMergeEnabled?: boolean
+  /**
    * This workspace's **default-agent override** — the agent every entry inside the
    * workspace that needs an unspecified executor falls back to, instead of
    * {@link SystemSettings.defaultAgentId}.

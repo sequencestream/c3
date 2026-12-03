@@ -818,6 +818,7 @@ export function normalizeWorkspaceSetting(
   const specMachineApprovalEnabled = normalizeSpecMachineApprovalEnabled(
     rec.specMachineApprovalEnabled,
   )
+  const queueAutoMergeEnabled = normalizeQueueAutoMergeEnabled(rec.queueAutoMergeEnabled)
   const fastSpecMaxFiles = normalizeFastSpecMaxFiles(rec.fastSpecMaxFiles)
   const fastSpecMaxLines = normalizeFastSpecMaxLines(rec.fastSpecMaxLines)
   const forge = normalizeWorkspaceForge(rec.forge)
@@ -851,6 +852,7 @@ export function normalizeWorkspaceSetting(
     ...(skillRepos ? { skillRepos } : {}),
     ...(sandbox !== undefined ? { sandbox } : {}),
     ...(specMachineApprovalEnabled ? { specMachineApprovalEnabled } : {}),
+    ...(queueAutoMergeEnabled ? { queueAutoMergeEnabled } : {}),
     ...(rec.specReviewRequired === true ? { specReviewRequired: true } : {}),
     ...(defaultAgentId ? { defaultAgentId } : {}),
     ...roleAgentIds,
@@ -888,6 +890,16 @@ function normalizeSddEnabled(raw: unknown): boolean {
  */
 function normalizeSpecMachineApprovalEnabled(raw: unknown): boolean {
   return raw === true
+}
+
+/** Queue auto-merge is a strict opt-in: only explicit boolean `true` enables it. */
+function normalizeQueueAutoMergeEnabled(raw: unknown): boolean {
+  return raw === true
+}
+
+/** Whether the automation queue may merge queue-reviewed intent PRs via MCP. */
+export function getQueueAutoMergeEnabled(workspacePath: string): boolean {
+  return loadWorkspaceSetting(workspacePath).queueAutoMergeEnabled === true
 }
 
 /**

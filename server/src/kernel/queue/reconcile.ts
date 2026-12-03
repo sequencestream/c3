@@ -201,7 +201,11 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
     stampQueuePositions(decisions, eligibleOrder)
     const filtered =
       input.autonomousDispatch === false
-        ? actions.filter((a) => !dispatchKinds.has(a.kind))
+        ? actions.filter((a) => {
+            if (!dispatchKinds.has(a.kind)) return true
+            // Scheduling MCP merge: hygiene passes keep dispatch off but may emit merge.
+            return a.kind === 'merge_prs' && input.kernelAutoMerge === true
+          })
         : actions
     return {
       tickId,

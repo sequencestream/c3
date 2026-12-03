@@ -86,6 +86,13 @@ vi.mock('./queue-store.js', () => {
   }
 })
 
+vi.mock('./queue-scheduler.js', () => ({
+  startQueueSchedulingLoop: vi.fn(),
+  stopQueueSchedulingLoop: vi.fn(),
+  ensureQueueSchedulingLoop: vi.fn(),
+  resetQueueSchedulingForTests: vi.fn(),
+}))
+
 vi.mock('../../kernel/config/index.js', () => ({
   getDefaultMainBranch: vi.fn(() => 'main'),
   // Read only to name the agent on a failure line; a session with no frozen fact
@@ -99,6 +106,7 @@ vi.mock('../../kernel/config/index.js', () => ({
   getSpecReviewRequired: vi.fn(() => true),
   getSpecMachineApprovalEnabled: vi.fn(() => false),
   getAutomationConcurrency: vi.fn(() => 2),
+  getQueueAutoMergeEnabled: vi.fn(() => false),
 }))
 
 vi.mock('./worktree.js', () => ({

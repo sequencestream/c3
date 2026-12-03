@@ -35,6 +35,22 @@ vi.mock('./workflow.js', () => ({
   runQueueSchedulingMerge: vi.fn(async () => ({ ok: true, detail: 'merged', outcome: 'merged' })),
 }))
 
+describe('queue-scheduler-tools — run_dispatch_pass', () => {
+  it('reports zero dispatches when the kernel pass returns no actions', async () => {
+    const workflow = await import('./workflow.js')
+    vi.mocked(workflow.runQueueSchedulingDispatchPass).mockResolvedValue([])
+    const tool = buildQueueSchedulerTools({
+      workspacePath: ws,
+      sessionId: 's',
+      tickId: 't',
+    }).find((x) => x.name === 'run_dispatch_pass')!
+    const out = await tool.handler({})
+    const body = JSON.parse(out.content[0]!.text) as { accepted: boolean; dispatched: unknown[] }
+    expect(body.accepted).toBe(true)
+    expect(body.dispatched).toEqual([])
+  })
+})
+
 describe('queue-scheduler-tools — merge_intent_prs', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
@@ -78,6 +94,43 @@ describe('queue-scheduler-tools — merge_intent_prs', () => {
     const out = await tool.handler({ intentId: 'i1' })
     expect(out.isError).toBe(true)
     expect(out.content[0]!.text).toContain('intent_workspace_mismatch')
+  })
+
+  it('returns merge failures without double JSON encoding', async () => {
+    const cfg = await import('../../kernel/config/index.js')
+    vi.mocked(cfg.getQueueAutoMergeEnabled).mockReturnValue(true)
+    const store = await import('./store.js')
+    vi.mocked(store.getIntent).mockReturnValue({
+      id: 'i1',
+      automate: true,
+      workspaceName: 'sched-tools',
+      title: 't',
+      reviewStatus: 'approved',
+    } as never)
+    vi.mocked(store.listIntents).mockReturnValue([])
+    const workflow = await import('./workflow.js')
+    vi.mocked(workflow.runQueueSchedulingMerge).mockResolvedValue({
+      ok: false,
+      detail: 'blocked_concurrency_gate',
+      outcome: 'skipped',
+    })
+    const tool = buildQueueSchedulerTools({
+      workspacePath: ws,
+      sessionId: 's',
+      tickId: 't',
+    }).find((x) => x.name === 'merge_intent_prs')!
+    const mergeAuth = await import('./merge-authority.js')
+    vi.mocked(mergeAuth.mergeAuthorized).mockReturnValue(true)
+    const out = await tool.handler({ intentId: 'i1' })
+    const body = JSON.parse(out.content[0]!.text) as {
+      accepted: boolean
+      detail: string
+      outcome: string
+    }
+    expect(body.accepted).toBe(false)
+    expect(body.detail).toBe('blocked_concurrency_gate')
+    expect(typeof body.detail).toBe('string')
+    expect(() => JSON.parse(body.detail)).toThrow()
   })
 
   it('rejects non-queue intents', async () => {

@@ -67,24 +67,65 @@ describe('queue scheduler round', () => {
     expect(runner).toHaveBeenCalledTimes(1)
   })
 
-  it('schedules the next round 60s after start', async () => {
+  it('schedules the next round 60s after the previous round ends', async () => {
     const {
-      runDeterministicSchedulingRound,
       setQueueSchedulerRoundMsForTests,
       setSchedulingAgentRoundRunnerForTests,
       startQueueSchedulingLoop,
     } = await import('./queue-scheduler.js')
     const { getSchedulerNextRoundAt } = await import('./queue-scheduler-state.js')
     setQueueSchedulerRoundMsForTests(60_000)
-    const runner = vi.fn(async () => runDeterministicSchedulingRound(ws))
+    let roundEndedAt = 0
+    const runner = vi.fn(async () => {
+      await vi.advanceTimersByTimeAsync(2_000)
+      roundEndedAt = Date.now()
+    })
     setSchedulingAgentRoundRunnerForTests(runner)
     startQueueSchedulingLoop(ws)
     await vi.runOnlyPendingTimersAsync()
+    await vi.advanceTimersByTimeAsync(2_000)
     expect(runner).toHaveBeenCalledTimes(1)
     const next = getSchedulerNextRoundAt(ws)
     expect(next).not.toBeNull()
     if (next !== null) {
-      expect(next - Date.now()).toBeGreaterThanOrEqual(59_000)
+      expect(next - roundEndedAt).toBeGreaterThanOrEqual(59_000)
     }
+  })
+
+  it('does not overlap two scheduling rounds', async () => {
+    const { setSchedulingAgentRoundRunnerForTests, startQueueSchedulingLoop } =
+      await import('./queue-scheduler.js')
+    let release: (() => void) | undefined
+    const blocked = new Promise<void>((r) => {
+      release = r
+    })
+    const runner = vi.fn(async () => {
+      await blocked
+    })
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+    release?.()
+    await vi.advanceTimersByTimeAsync(0)
+  })
+
+  it('does not start a scheduling round when nothing is tracked', async () => {
+    const store = await import('./store.js')
+    const { setSchedulingAgentRoundRunnerForTests, startQueueSchedulingLoop } =
+      await import('./queue-scheduler.js')
+    const { getSchedulingSessionId } = await import('./queue-scheduler-state.js')
+    vi.mocked(store.listIntents).mockReturnValue([
+      { id: 'i1', automate: true, status: 'done', title: 't', reviewStatus: null, prs: [] },
+    ] as never)
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).not.toHaveBeenCalled()
+    expect(getSchedulingSessionId(ws)).toBeNull()
   })
 })

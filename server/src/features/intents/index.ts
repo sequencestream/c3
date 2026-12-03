@@ -111,6 +111,7 @@ import {
   getWorkflowHooks,
   getWorkflowStatus,
   overrideIntentDecision,
+  markQueueDirty,
   pauseWorkflow,
   resumeWorkflow,
   startWorkflow,
@@ -1621,7 +1622,9 @@ export const setIntentAutomate: Handler<'set_intent_automate'> = (ctx, conn, msg
     return
   }
   setAutomate(msg.intentId, msg.automate)
-  ctx.broadcastIntents(resolveWorkspaceRoot(req.workspaceName)!)
+  const proj = resolveWorkspaceRoot(req.workspaceName)!
+  ctx.broadcastIntents(proj)
+  if (msg.automate) void markQueueDirty(proj)
 }
 
 /**

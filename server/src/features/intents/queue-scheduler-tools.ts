@@ -115,13 +115,16 @@ export function buildQueueSchedulerTools(scope: QueueSchedulerScope): QueueSched
       if (result.ok) {
         return ok({ accepted: true, intentId, outcome: result.outcome ?? 'merged' })
       }
-      return err(
-        JSON.stringify({
-          accepted: false,
-          detail: result.detail,
-          outcome: result.outcome ?? 'failed',
-        }),
-      )
+      return {
+        content: text(
+          JSON.stringify({
+            accepted: false,
+            detail: result.detail,
+            outcome: result.outcome ?? 'failed',
+          }),
+        ),
+        isError: true,
+      }
     },
   }
 

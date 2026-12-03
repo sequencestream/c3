@@ -437,32 +437,53 @@ class QueueController {
       return { ok: false, detail: 'merge_already_in_flight', outcome: 'skipped' }
     }
     const now = Date.now()
-    const action: Extract<QueueAction, { kind: 'merge_prs' }> = {
-      kind: 'merge_prs',
-      intentId,
-      origin: 'queue-scheduler',
-      recover: false,
+    const tickId = randomUUID()
+    let intents: Intent[] | null
+    try {
+      intents = isStoreAvailable() ? listIntents(this.workspacePath) : null
+    } catch {
+      intents = null
     }
-    const ctx = this.actionContext()
-    runQueueAction(
-      {
-        park: (a) => executePark(ctx, a),
-        unpark: (a) => executeUnpark(ctx, a),
-        wait_user_involve: (a) => executeWaitUserInvolve(ctx, a),
-        sync_dependency_prs: (a) => executeSyncDependencyPrs(ctx, a),
-        launch: (a, at) => this.startRun(ctx, a, at),
-        resume: (a, at) => this.startRun(ctx, a, at),
-        attach: (a, at) => this.startRun(ctx, a, at),
-        launch_spec: (a, at) => this.startSpecRun(ctx, a, at),
-        launch_spec_review: (a, at) => this.startSpecRun(ctx, a, at),
-        machine_approve_spec: (a) => executeMachineApproveSpec(ctx, a),
-        launch_review: (a, at) => this.startRelayRun(ctx, a, at),
-        launch_fix: (a, at) => this.startRelayRun(ctx, a, at),
-        merge_prs: (a, at) => this.startRelayRun(ctx, a, at),
-      },
-      action,
+    if (!intents) {
+      return { ok: false, detail: 'intent_snapshot_unavailable', outcome: 'skipped' }
+    }
+    sweepMergeGrants(this.workspacePath, intents)
+    const sddEnabled = getSddEnabled(this.workspacePath)
+    const output = reconcileQueue({
       now,
+      tickId,
+      workspacePath: this.workspacePath,
+      control,
+      snapshotOk: true,
+      intents: intents.map((r) => toFact(r, this.workspacePath, sddEnabled)),
+      runs: probeRunFacts(intents, now, this.hooks, this.awaitingSince),
+      meta: getQueueIntentMeta(this.workspacePath),
+      inFlight: this.inFlightIntentIds,
+      gitBranchMode: getGitBranchMode(this.workspacePath),
+      defaultMainBranch: getDefaultMainBranch(this.workspacePath) ?? null,
+      deliveries: deliveryGateFacts(this.workspacePath),
+      sddEnabled,
+      specReviewRequired: getSpecReviewRequired(this.workspacePath),
+      machineApprovalEnabled: getSpecMachineApprovalEnabled(this.workspacePath),
+      automationConcurrency: getAutomationConcurrency(this.workspacePath),
+      specRuns: probeSpecRunFacts(intents, this.hooks, now),
+      specInFlight: [...this.specInFlight.keys()],
+      relayRuns: probeRelayRunFacts(intents, this.hooks, now),
+      relayInFlight: [...this.relayInFlight.keys()],
+      autonomousDispatch: false,
+      kernelAutoMerge: true,
+    })
+    const mergeAction = output.actions.find(
+      (a): a is Extract<QueueAction, { kind: 'merge_prs' }> =>
+        a.kind === 'merge_prs' && a.intentId === intentId,
     )
+    if (!mergeAction) {
+      const row = output.decisions.find((d) => d.intentId === intentId)
+      const detail = row?.detail?.trim() || row?.reason || 'merge_not_authorized'
+      return { ok: false, detail, outcome: 'skipped' }
+    }
+    persistNewDecisions(this.workspacePath, output, now)
+    this.execute([mergeAction], now)
     const relay = this.relayInFlight.get(intentId)
     if (!relay) {
       return { ok: false, detail: 'merge_not_started', outcome: 'skipped' }
@@ -924,6 +945,10 @@ export function startQueueTickLoop(tickMs = QUEUE_TICK_MS): void {
   if (tickTimer !== null) return
   tickTimer = setInterval(() => {
     for (const workspacePath of resolveActiveQueueRoots()) {
+      const control = getQueueControl(workspacePath)
+      if (control.state === 'running') {
+        ensureQueueSchedulingLoop(workspacePath)
+      }
       void controllerFor(workspacePath)
         .request()
         .catch((err) => console.error('[c3:queue] tick 失败:', err))
@@ -989,9 +1014,10 @@ export async function settleQueueForTests(workspacePath: string): Promise<void> 
   const c = controllers.get(root)
   if (!c) return
   await c.request()
-  await c.runSchedulingDispatchPass()
-  await c.settleRuns()
-  await c.request()
+  for (let i = 0; i < 10; i++) {
+    await c.runSchedulingDispatchPass()
+    await c.settleRuns()
+  }
 }
 
 /** Hygiene + scheduling dispatch without waiting on in-flight runs (test aid). */

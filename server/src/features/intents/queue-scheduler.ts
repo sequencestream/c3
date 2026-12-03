@@ -71,12 +71,22 @@ class QueueSchedulingLoop {
 
   private async runRound(): Promise<void> {
     if (this.roundInFlight) return
-    const control = getQueueControl(this.workspacePath)
-    if (control.state !== 'running') {
+    let preflight: { running: boolean; tracked: boolean }
+    try {
+      preflight = {
+        running: getQueueControl(this.workspacePath).state === 'running',
+        tracked: hasTrackedQueueIntents(this.workspacePath),
+      }
+    } catch (err) {
+      console.error(`[c3:queue] 调度轮预检失败 (${this.workspacePath}):`, err)
+      this.scheduleRound(queueSchedulerRoundMs)
+      return
+    }
+    if (!preflight.running) {
       this.stop()
       return
     }
-    if (!hasTrackedQueueIntents(this.workspacePath)) {
+    if (!preflight.tracked) {
       this.stop()
       return
     }

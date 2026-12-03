@@ -71,7 +71,6 @@ export async function runSchedulingAgentRound(workspacePath: string): Promise<vo
       title: '队列调度',
       executionId,
       projection: {
-        intentId: '__queue_scheduler__',
         title: '队列调度',
         sessionKind: 'tool',
       },

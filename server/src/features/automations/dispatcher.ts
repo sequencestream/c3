@@ -145,8 +145,8 @@ export interface ExecuteOverrides {
  * never disagree about what kind of session this is.
  */
 export interface RelaySessionProjection {
-  /** The intent this session belongs to — written as `ownerKind='intent'`. */
-  intentId: string
+  /** When set, the session is owned by that intent (`ownerKind='intent'`). */
+  intentId?: string
   /** Row title, shown in the session list. */
   title: string
   /** The kind this session is registered under, e.g. a work session. */
@@ -579,8 +579,8 @@ function bindAutomationSession(
         agentId: automation.agentId ?? '',
         title: projection.title,
         sessionKind: projection.sessionKind,
-        ownerKind: 'intent',
-        ownerId: projection.intentId,
+        ownerKind: projection.intentId ? 'intent' : null,
+        ownerId: projection.intentId ?? null,
       })
     } else {
       upsertAutomationExecutionRow({ automation, sessionId, workspacePath })

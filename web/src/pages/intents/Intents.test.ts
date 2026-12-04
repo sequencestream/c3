@@ -625,6 +625,11 @@ describe('Intents.vue — desktop list resize', () => {
     await nextTick()
     expect(wrapperCollapsed.find('[data-testid="intents-col-splitter"]').exists()).toBe(false)
     wrapperCollapsed.unmount()
+    try {
+      localStorage.removeItem('c3.intentMergedListCollapsed')
+    } catch {
+      // happy-dom without --localstorage-file
+    }
 
     const mounted = mountIntentsDesktop(
       [intent({ id: 'a', status: 'todo', priority: 'P1' })],

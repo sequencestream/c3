@@ -464,6 +464,8 @@ export function registerRunDomainSubscriptions(deps: DomainSubDeps): void {
       return
     }
 
+    const settledDevWorkSession = matched.lastWorkSessionId === sessionId
+
     // Fire-and-forget: write the session conclusion to intent_sessions.
     // Must NOT block the run:settled handler (no await).
     // Errors are caught internally; a failed write is logged but harmless.
@@ -475,8 +477,14 @@ export function registerRunDomainSubscriptions(deps: DomainSubDeps): void {
     // Manual vs automation split (MSC-R1): automation drives its own commit/PR
     // in `notifyTurnSettled`; a session NOT owned by the active orchestrator is a
     // manual Start-Work session, so run the session-end Git/PR cleanup for it.
+    // PR review/fix relay sessions share sessionKind=work but are not dev turns —
+    // they must only record a conclusion and notify the queue, never git cleanup.
     // Fire-and-forget — must not block the run:settled handler.
-    if (!restarting && !isIntentDrivenByWorkflow(workspacePath, matched.id)) {
+    if (
+      settledDevWorkSession &&
+      !restarting &&
+      !isIntentDrivenByWorkflow(workspacePath, matched.id)
+    ) {
       // Manual fast-mode turn: settle the reverse-spec first. The diff is
       // measured against the FIXED turn-start baseline, so the cleanup commit
       // below never moves it — the two can run independently. Only SDD-on +

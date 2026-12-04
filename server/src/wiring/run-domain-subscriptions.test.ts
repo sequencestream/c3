@@ -1149,4 +1149,71 @@ describe('resident domain subscriptions — discussion + automation', () => {
       'int-relay',
     )
   })
+
+  it('work settle: manual relay review/fix skip runManualDevCleanup and settleFastTurn', async () => {
+    const { listIntents } = await import('../features/intents/store.js')
+    const { isIntentDrivenByWorkflow } = await import('../features/intents/workflow.js')
+    const { runManualDevCleanup } = await import('../features/intents/dev-cleanup.js')
+    const { settleFastTurn } = await import('../features/intents/fast-spec.js')
+    const { getSddEnabled } = await import('../kernel/config/index.js')
+
+    vi.mocked(getSddEnabled).mockReturnValue(true)
+    vi.mocked(isIntentDrivenByWorkflow).mockReturnValue(false)
+
+    const relayIntent = {
+      id: 'int-relay',
+      lastWorkSessionId: 'dev-old',
+      reviewSessionId: 'pr-rev-man',
+      fixSessionId: 'pr-fix-man',
+      effectiveSpecMode: 'fast',
+    } as Intent
+
+    install()
+    vi.mocked(listIntents).mockReturnValueOnce([relayIntent])
+    eb.publish('run:settled', {
+      sessionId: 'pr-rev-man',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    vi.mocked(listIntents).mockReturnValueOnce([relayIntent])
+    eb.publish('run:settled', {
+      sessionId: 'pr-fix-man',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(runManualDevCleanup).not.toHaveBeenCalled()
+    expect(settleFastTurn).not.toHaveBeenCalled()
+  })
+
+  it('work settle: queue relay review skips cleanup even when isIntentDrivenByWorkflow is false', async () => {
+    const { listIntents } = await import('../features/intents/store.js')
+    const { isIntentDrivenByWorkflow } = await import('../features/intents/workflow.js')
+    const { runManualDevCleanup } = await import('../features/intents/dev-cleanup.js')
+
+    vi.mocked(listIntents).mockReturnValueOnce([
+      {
+        id: 'int-queue-relay',
+        lastWorkSessionId: 'dev-queue',
+        reviewSessionId: 'pr-rev-q',
+      } as Intent,
+    ])
+    // relayInFlight is not inFlight — the guard must be lastWorkSessionId, not this flag alone.
+    vi.mocked(isIntentDrivenByWorkflow).mockReturnValue(false)
+
+    install()
+    eb.publish('run:settled', {
+      sessionId: 'pr-rev-q',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(runManualDevCleanup).not.toHaveBeenCalled()
+  })
 })

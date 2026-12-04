@@ -153,6 +153,40 @@ describe('runSpecPhase — authoring and read-only review', () => {
     expect(hooks.broadcastIntents).toHaveBeenCalledWith(WS)
   })
 
+  it('a resumed spec authoring turn is tracked until settle', async () => {
+    const { ctx } = makeCtx()
+    vi.mocked(launchSpecSession).mockResolvedValue({
+      success: true,
+      sessionId: 'spec-s',
+      mode: 'resume',
+    })
+
+    await runSpecPhase(
+      ctx,
+      { kind: 'launch_spec', intentId: 'A', origin: 'queue-kernel', rework: false, reworkRound: 0 },
+      makeIntent({ id: 'A' }),
+    )
+
+    expect(ctx.noteQueueSpecAwaitingSettle).toHaveBeenCalledWith('A')
+  })
+
+  it('attach to an already-running spec session does not register awaiting settle', async () => {
+    const { ctx } = makeCtx()
+    vi.mocked(launchSpecSession).mockResolvedValue({
+      success: true,
+      sessionId: 'spec-s',
+      mode: 'attach',
+    })
+
+    await runSpecPhase(
+      ctx,
+      { kind: 'launch_spec', intentId: 'A', origin: 'queue-kernel', rework: false, reworkRound: 0 },
+      makeIntent({ id: 'A' }),
+    )
+
+    expect(ctx.noteQueueSpecAwaitingSettle).not.toHaveBeenCalled()
+  })
+
   it('a rework pass hands the author the reviewer findings and the round number', async () => {
     const { ctx } = makeCtx()
     vi.mocked(launchSpecSession).mockResolvedValue({

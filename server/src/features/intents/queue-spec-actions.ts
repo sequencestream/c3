@@ -106,7 +106,11 @@ export async function runSpecPhase(
         })
       : await launchSpecReviewSession(ctx.workspacePath, req.id, deps, undefined, QUEUE_ACTOR)
 
-  if (result.success && result.mode === 'fresh') {
+  if (
+    result.success &&
+    ((action.kind === 'launch_spec' && (result.mode === 'fresh' || result.mode === 'resume')) ||
+      (action.kind === 'launch_spec_review' && result.mode === 'fresh'))
+  ) {
     ctx.noteQueueSpecAwaitingSettle(req.id)
   }
 

@@ -89,6 +89,9 @@ export async function runSchedulingAgentRound(workspacePath: string): Promise<vo
       )
     }
   } finally {
+    // Revoke this round's token before fallback — fallback handlers must not depend
+    // on the MCP route. Driver `finally` may have disposed already; idempotent.
+    binding.dispose()
     if (schedulingRoundNeedsFallback(tickId, workspacePath)) {
       await fallbackRound(workspacePath)
     }

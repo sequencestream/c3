@@ -59,8 +59,9 @@ export interface RelaySessionSpec {
    */
   executionId?: string
   /**
-   * Scheduler MCP bind for this relay turn; the dispatcher disposes it on exit.
-   * Do not call `dispose` in the caller's `finally`.
+   * Scheduler MCP bind for this relay turn. The dispatcher disposes it on driver
+   * terminal paths; the queue scheduling round also disposes in its own `finally`
+   * so pre-driver failures cannot leak the token (idempotent when both run).
    */
   c3McpBinding?: ExecuteOverrides['c3McpBinding']
   /** Called once, with the real session id the vendor bound. */

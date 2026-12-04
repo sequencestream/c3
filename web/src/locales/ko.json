@@ -4382,6 +4382,7 @@
       "attached_running": "실행 중인 세션에 연결",
       "resumed": "기존 세션 재개",
       "running": "커널 run 진행 중",
+      "awaiting_scheduling_dispatch": "게이트 통과 — 스케줄링 Agent 디스패치 대기",
       "queue_idle": "큐 중지됨",
       "queue_paused": "큐 일시정지됨",
       "snapshot_unavailable": "의도 스냅샷을 읽을 수 없어 이번 회차에는 아무것도 시작하지 않음",

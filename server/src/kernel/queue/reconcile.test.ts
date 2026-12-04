@@ -2038,3 +2038,49 @@ describe('reconcileQueue — review disabled', () => {
     expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'launch_spec_review' }))
   })
 })
+
+describe('reconcileQueue — hygiene decision alignment', () => {
+  it('rewrites a would-be launch as awaiting_scheduling_dispatch with no launch action', () => {
+    const out = reconcileQueue(
+      input({
+        autonomousDispatch: false,
+        kernelAutoMerge: false,
+        gitBranchMode: 'worktree',
+        intents: [intent({ id: 'A' })],
+      }),
+    )
+    expect(out.actions.some((a) => a.kind === 'launch' || a.kind === 'resume')).toBe(false)
+    const d = decisionFor(out, 'A')
+    expect(d).toMatchObject({
+      action: 'wait',
+      reason: 'awaiting_scheduling_dispatch',
+    })
+    expect(out.state).toBe('running')
+    expect(out.currentIntentId).toBeNull()
+  })
+
+  it('dispatch pass leaves selected and launch paired', () => {
+    const out = reconcileQueue(
+      input({
+        autonomousDispatch: true,
+        kernelAutoMerge: false,
+        gitBranchMode: 'worktree',
+        intents: [intent({ id: 'A' })],
+      }),
+    )
+    expect(out.actions).toContainEqual(expect.objectContaining({ kind: 'launch', intentId: 'A' }))
+    expect(decisionFor(out, 'A')).toMatchObject({ action: 'launch', reason: 'selected' })
+  })
+
+  it('does not rewrite real gate blocks on hygiene passes', () => {
+    const blocked = intent({ id: 'A', dependsOn: ['dep'] })
+    const out = reconcileQueue(
+      input({
+        autonomousDispatch: false,
+        kernelAutoMerge: false,
+        intents: [blocked, intent({ id: 'dep', status: 'in_progress' })],
+      }),
+    )
+    expect(decisionFor(out, 'A')?.reason).toBe('blocked_dependency')
+  })
+})

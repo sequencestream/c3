@@ -362,6 +362,8 @@ export const QUEUE_REASON_CODES = [
   'attached_running',
   'resumed',
   'running',
+  // Cleared every gate but dispatch is deferred to the scheduling agent (hygiene tick).
+  'awaiting_scheduling_dispatch',
   // queue-level
   'queue_idle',
   'queue_paused',

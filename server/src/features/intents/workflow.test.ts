@@ -227,6 +227,7 @@ import {
   markQueueDirty,
   isIntentDrivenByWorkflow,
   isQualifiedQueueSessionStop,
+  notifySpecSessionSettled,
   settleQueueForTests,
   dispatchQueueForTests,
   resetWorkflowForTests,
@@ -1049,6 +1050,19 @@ describe('automation controller — in-flight run ownership', () => {
     await flush(proj)
     // Once the run is over the queue no longer owns it.
     expect(isIntentDrivenByWorkflow(proj, 'D')).toBe(false)
+  })
+
+  it('isQualifiedQueueSessionStop: intent in another workspace root does not qualify', () => {
+    const proj = '/test/disc'
+    const otherWsIntent = makeIntent({
+      id: 'E',
+      status: 'todo',
+      branchName: 'intent/E',
+      workspaceName: '/other/root',
+      automate: true,
+    })
+    vi.mocked(getIntent).mockReturnValue(otherWsIntent)
+    expect(isQualifiedQueueSessionStop(proj, 'E')).toBe(false)
   })
 })
 

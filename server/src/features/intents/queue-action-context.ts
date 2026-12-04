@@ -133,6 +133,11 @@ export interface QueueActionContext {
   setCurrentSessionId(sessionId: string): void
   /** Append to the completed projection WITHOUT emitting — a broadcast follows. */
   markCompleted(intentId: string): void
+  /**
+   * Queue launched a fresh spec-phase session for this intent; hold orchestration
+   * until that session settles (launch completion is not the end of the round).
+   */
+  noteQueueSpecAwaitingSettle(intentId: string): void
 }
 
 // ---------------------------------------------------------------------------

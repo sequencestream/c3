@@ -64,6 +64,7 @@ import { getRuntime } from '../runs.js'
 import { pathToName, setSessionMode } from '../state.js'
 import {
   getIntent,
+  getIntentBySpecReviewSessionId,
   getIntentBySpecSessionId,
   getIntentSessionBySessionId,
   insertIntentSession,
@@ -100,7 +101,7 @@ import { clearPendingIntentLink, takePendingIntentLink } from '../features/inten
 import { clearVendorBlockForSession, noteVendorBlock } from '../features/intents/vendor-block.js'
 import {
   isIntentDrivenByWorkflow,
-  markQueueDirty,
+  notifySpecReviewSessionSettled,
   notifySpecSessionSettled,
   notifyTurnSettled,
 } from '../features/intents/workflow.js'
@@ -452,7 +453,12 @@ export function registerRunDomainSubscriptions(deps: DomainSubDeps): void {
     // intents are typically < 50 per workspace). A reverse-map is not
     // justified until this shows up in a profile.
     const intents = listIntents(workspacePath)
-    const matched = intents.find((r) => r.lastWorkSessionId === sessionId)
+    const matched = intents.find(
+      (r) =>
+        r.lastWorkSessionId === sessionId ||
+        r.reviewSessionId === sessionId ||
+        r.fixSessionId === sessionId,
+    )
     if (!matched) {
       // Not an intent-linked session — nothing more to do.
       return
@@ -567,8 +573,9 @@ export function registerRunDomainSubscriptions(deps: DomainSubDeps): void {
       releaseSpecOccupancy(intentId, sessionId)
     }
     const outcome = settleSpecContentWatch(intentId)
-    if (outcome !== 'promoted' && outcome !== 'reopened') return
-    broadcastIntents(workspacePath)
+    if (outcome === 'promoted' || outcome === 'reopened') {
+      broadcastIntents(workspacePath)
+    }
     notifySpecSessionSettled(workspacePath, intentId)
   })
 
@@ -577,12 +584,14 @@ export function registerRunDomainSubscriptions(deps: DomainSubDeps): void {
   // leaves no conclusion behind either, so the queue simply re-reviews on a later
   // pass — the swept entry only prevents an in-memory leak, and the released
   // occupancy lets a later pass start a fresh review.
-  eventBus.subscribe('run:settled', ({ sessionId, sessionKind }) => {
+  eventBus.subscribe('run:settled', ({ sessionId, workspacePath, sessionKind }) => {
     if (sessionKind !== 'spec_review') return
     const unboundIntentId = clearPendingSpecReviewLink(sessionId)
+    const intentId = unboundIntentId ?? getIntentBySpecReviewSessionId(sessionId)?.id
     if (unboundIntentId && sessionId.startsWith(PENDING_SESSION_PREFIX)) {
       releaseSpecReviewOccupancy(unboundIntentId, sessionId)
     }
+    if (intentId) notifySpecReviewSessionSettled(workspacePath, intentId)
   })
 
   // ── run:settled (sessionKind=intent) — intent-link safety-net sweep ───────────

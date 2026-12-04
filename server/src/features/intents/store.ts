@@ -1155,6 +1155,18 @@ export function getIntentBySpecSessionId(sessionId: string): Intent | null {
   return row ? hydrate(d, [row])[0] : null
 }
 
+/**
+ * The intent whose spec-REVIEW session is `sessionId`, or `null`. The reverse of
+ * `spec_review_session_id`, for run-lifecycle handlers that only hold the settled
+ * session id.
+ */
+export function getIntentBySpecReviewSessionId(sessionId: string): Intent | null {
+  const d = db()
+  if (!d) return null
+  const row = d.get<Row>('SELECT * FROM intents WHERE spec_review_session_id=?', sessionId)
+  return row ? hydrate(d, [row])[0] : null
+}
+
 /** Delete an intent and every ledger row owned by or pointing at it atomically. */
 export function deleteIntentRecords(intentId: string): void {
   const d = requireDb()

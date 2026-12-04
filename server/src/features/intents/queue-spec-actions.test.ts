@@ -114,6 +114,7 @@ function makeCtx(): { ctx: QueueActionContext; hooks: WorkflowHooks; requestPass
     setAwaiting: vi.fn(),
     setCurrentSessionId: vi.fn(),
     markCompleted: vi.fn(),
+    noteQueueSpecAwaitingSettle: vi.fn(),
   }
   return { ctx, hooks, requestPass }
 }
@@ -148,6 +149,7 @@ describe('runSpecPhase — authoring and read-only review', () => {
     expect(opts).toEqual({})
     expect(recordSuccess).toHaveBeenCalledWith(ctx, 'A')
     expect(recordFailure).not.toHaveBeenCalled()
+    expect(ctx.noteQueueSpecAwaitingSettle).toHaveBeenCalledWith('A')
     expect(hooks.broadcastIntents).toHaveBeenCalledWith(WS)
   })
 

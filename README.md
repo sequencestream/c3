@@ -1,163 +1,193 @@
-# c3 — Code Creative Center
-
-An **AI workbench** that centrally manages and drives the work of multiple AI coding agents — Claude Code, Codex, and more — from one browser UI.
-
-```
-┌────────────┐       /ws        ┌──────────────────────────────┐
-│  Browser   │ ───────────────► │  Hono server (this app)      │
-│  (Vue 3)   │ ◄─── ws ───────  │  sessions / workflows / gate │
-│            │                  │              │               │
-│  Control   │                  │   vendor-neutral adapters    │
-└────────────┘                  └──────────────┬───────────────┘
-                                              │ spawns
-                                  ┌───────────┼───────────┐
-                                  ▼           ▼           ▼
-                               Claude       Codex       Cursor
-                                CLI          CLI      cursor-agent
-```
-
-## Core workflow
-
-```mermaid
-flowchart LR
-  Disc["Discussion<br/>several agents (and you)<br/>round-table a topic"]
-  Auto["Automation<br/>cron schedule<br/>/ system event"]
-  Queue["Intent queue<br/>intents marked automate,<br/>ordered by deps + priority"]
-
-  subgraph Intents["Intents — one tracked unit of work each"]
-    direction TB
-    I1["Intent A<br/>spec → review → worktree → commit → PR"]
-    I2["Intent B"]
-    I3["Intent C"]
-  end
-
-  Del["Delivery<br/>one branch collects<br/>the PRs of N intents"]
-  Main["Mainline"]
-
-  Disc -->|conclusions become intents| Intents
-  Auto -->|creates intents, starts discussions| Intents
-  Queue -->|develops them unattended| Intents
-  I1 --> Del
-  I2 --> Del
-  I3 --> Del
-  Del -->|every intent PR merged → verify → delivery PR| Main
-```
-
-- **Discussions are where intents come from.** Round-table a topic with several
-  agents, then turn the conclusion into one or more intents — or write an intent
-  directly if you already know what you want.
-- **An intent is one tracked unit of work**: spec → read-only review → human
-  approval → code in its own Git worktree → commit → PR.
-- **A delivery is the integration unit.** Many intents point at one delivery; their
-  PRs land on its branch, and once all of them are merged and you have verified the
-  result, one delivery PR takes the batch to the mainline.
-- **Automations and the intent queue drive the loop.** Automations fire on a cron or
-  a system event to create intents and start discussions; the queue picks up every
-  intent marked `automate` and develops them in dependency order, backing off and
-  parking on failure.
-
-## Features
-
-- **Browser-mediated permission gateway** — approve/deny every sensitive tool use in the browser, not the terminal; optional multi-agent consensus voting.
-- **Multi-vendor agents** — managed Claude Code / Codex CLIs under `~/.c3/vendor`, with per-role routing and a fallback chain.
-- **Intents** — turn a prompt into a tracked intent with a dependency graph, its own sessions, and branch / commit / PR state.
-- **Spec-driven development** — write spec → read-only review → human approval before any code; editing a spec invalidates its verdict.
-- **Intent queue** — mark intents `automate` and a deterministic scheduler runs them in dependency order, backing off and parking on failure.
-- **Worktree isolation** — each intent develops in its own Git worktree, so parallel work never fights over one checkout.
-- **Multi-agent discussions** — several agents (and you) round-table a topic, then turn the conclusion into an intent.
-- **Automations** — run agent work on a cron or on system events, chained, each in its own session.
-- **Sandboxed runs** — opt-in process-level isolation via [arapuca](https://github.com/sergio-correia/arapuca): kernel MAC, deny-by-default paths, no containers.
-- **Code browsing** — read-only branches, commits, diffs and Git status in the browser, with an embedded session to ask about the code.
-- **Chat robots** — `@` an agent in a Feishu group (or DM) and get an answer back from an unattended c3 turn; only the final answer ever leaves c3.
-- **Workcenter** — cross-workspace dashboard plus a notification inbox for answering permission prompts in one place.
-- **Optional account auth** — username/password accounts with an admin gate (off by default; loopback-only otherwise).
-- **External MCP access** — let your _own_ agents (an independent Claude Code / Codex session, a CI job) read this c3 over MCP with a long-lived API key, scoped to the workspaces you grant.
-- **Single self-contained binary** — one native executable per platform. New releases download in the background; the header offers "restart to update", and `c3 upgrade` + `c3 restart` do the same from a terminal.
-- **Desktop app** — download the installer from GitHub Releases, double-click, tray-resident. No terminal, no browser.
-
-See [`doc/features.md`](doc/features.md) for the full feature tree.
+# c3
 
 <p align="center">
-  <img src="handbook/images/c3-model-provider.png" alt="Model provider" width="49%" />
-  <img src="handbook/images/c3-agents.png" alt="Agents" width="49%" />
+  <strong>Code Creative Center</strong><br>
+  A local-first workbench for coding agents.<br>
+  One console. Every vendor. The path from an idea to the mainline, on the record.
 </p>
 
-## Usage
+<p align="center">
+  <a href="https://github.com/sequencestream/c3/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/sequencestream/c3?style=flat-square&label=release"></a>
+  &nbsp;
+  <a href="LICENSE"><img alt="Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square"></a>
+</p>
 
-### CLI single binary
+<p align="center">
+  <a href="handbook/README.md#简体中文">简体中文手册</a>
+  &nbsp;·&nbsp;
+  <a href="handbook/README.md#english">English handbook</a>
+  &nbsp;·&nbsp;
+  <a href="doc/features.md">Feature index</a>
+  &nbsp;·&nbsp;
+  <a href="doc/develop.md">Build from source</a>
+</p>
 
-#### Homebrew (macOS / Linux)
+<p align="center">
+  <img src="handbook/images/c3-agents.png" alt="Agent profiles, providers, and role routing" width="49%" />
+  <img src="handbook/images/c3-intent-work.png" alt="An intent moving through development" width="49%" />
+</p>
 
-```bash
-brew install sequencestream/tap/c3   # install
-brew upgrade sequencestream/tap/c3   # update to the latest release
+c3 runs Claude Code, Codex, Cursor, and an experimental DeepSeek Harness (DSH) from one browser. Discussions, intents, specs, implementation, review, pull requests, and delivery share a ledger you can reopen after a refresh. The agents stay on your machine. c3 is the control plane in front of them.
+
+Sensitive tools stop at a permission gateway. A saved rule or the session mode may decide before you are asked. What remains arrives in the browser, with the tool and its input, and you allow or deny it. With consensus enabled, several agents vote first, and the prompt reaches you when they do not settle it.
+
+```
+┌────────────┐      /ws       ┌──────────────────────────────┐
+│  Browser   │ ─────────────► │  c3                          │
+│  Vue 3     │ ◄── websocket  │  sessions · intents · gate   │
+└────────────┘                └──────────────┬───────────────┘
+                                             │ host CLIs
+                     ┌───────────────┬───────────────┬───────────────┐
+                     ▼               ▼               ▼               ▼
+                  Claude           Codex          Cursor            DSH
+                   Code             CLI        cursor-agent    experimental
 ```
 
-#### Install script (macOS / Linux)
+## Quick start
+
+**Homebrew** (macOS / Linux)
 
 ```bash
+brew install sequencestream/tap/c3
+brew upgrade sequencestream/tap/c3
+c3 --port 3000
+```
+
+**Install script**
+
+```bash
+# macOS / Linux — ~/.local/bin  (C3_INSTALL_DIR, C3_VERSION)
 curl -fsSL https://raw.githubusercontent.com/sequencestream/c3/main/install.sh | sh
 ```
 
-#### Install script (Windows, PowerShell)
-
 ```powershell
+# Windows — %LOCALAPPDATA%\c3\bin
 irm https://raw.githubusercontent.com/sequencestream/c3/main/install.ps1 | iex
 ```
 
-#### Download
+Open <http://localhost:3000>.
 
-Release binaries are published on **GitHub Releases** — `.tar.gz` for macOS and
-Linux, `.zip` for Windows. Verify the checksum before running:
+c3 listens on **127.0.0.1**. Pass `--host` to choose another interface. `c3 --port 3000` is shorthand for `c3 start --port 3000`. `--db` relocates the instance database (default `~/.c3/c3.db`) and the configuration stored with it.
 
 ```bash
-shasum -a 256 -c c3-cli-v0.18.0-macos-arm64.tar.gz.sha256
-# c3-cli-v0.18.0-macos-arm64.tar.gz: OK
-# or check every artifact at once:
+c3 --port 3000 --daemon            # background process, pid file, log file
+c3 --port 3000 --host 0.0.0.0      # accept connections beyond loopback
+```
+
+Archives are published on [GitHub Releases](https://github.com/sequencestream/c3/releases): `.tar.gz` for macOS and Linux, `.zip` for Windows. Verify the checksum, then extract.
+
+```bash
+shasum -a 256 -c c3-cli-<version>-macos-arm64.tar.gz.sha256
 shasum -a 256 -c SHA256SUMS
 ```
 
 ```powershell
-# Windows: compare against the .sha256 file shipped next to the zip
-(Get-FileHash c3-cli-v0.18.0-windows-x64.zip -Algorithm SHA256).Hash
+(Get-FileHash c3-cli-<version>-windows-x64.zip -Algorithm SHA256).Hash
 ```
 
-#### Run
+A manual macOS download can be blocked as an unverified developer. System Settings → Privacy & Security → Open Anyway clears it. Homebrew installs skip that prompt.
 
-```bash
-./c3 --port 3000 --daemon
-# open http://localhost:3000
+The same release includes a desktop installer. Double-click to launch; c3 stays in the tray and opens its own window. The desktop shell and the CLI binary share one instance directory.
+
+First workspace, first session, first intent: [Getting started](handbook/en/getstart/c3-get-start.md) · [入门指南](handbook/zh-cn/getstart/c3-get-start.md).
+
+## How work moves
+
+```mermaid
+flowchart LR
+  Disc["Discussion<br/>several agents, and you"]
+  Auto["Automation<br/>schedule or system event"]
+  Ledger["Intent ledger<br/>one tracked unit of work"]
+  Work["Develop"]
+  Del["Delivery<br/>one branch, many intent PRs"]
+  Main["Mainline"]
+
+  Disc -->|conclusions become intents| Ledger
+  Auto -->|can open intents and discussions| Ledger
+  Ledger --> Work
+  Work -->|intent pull request| Del
+  Del -->|you verify, then one delivery PR| Main
 ```
 
-Installed via Homebrew or an install script, the binary is on your `PATH`: run
-`c3 --port 3000 --daemon` (`c3.exe` on Windows) from anywhere.
+<p align="center">
+  <img src="handbook/images/c3-consensus.png" alt="Multi-agent consensus on a permission" width="49%" />
+  <img src="handbook/images/c3-automation-list.png" alt="Automations registered for a workspace" width="49%" />
+</p>
 
-c3 listens on **`127.0.0.1` only** unless you say otherwise. To accept LAN or
-remote connections, choose the interface explicitly:
+**Discussion.** You and the agents you invite take turns on a topic. A conclusion can become one or more intents. A research session beforehand stays read-only, and you can replay it. You can also write an intent directly.
+
+**Intent.** One tracked unit: its sessions, its dependencies, and its branch, commit, and pull request. Spec-driven development is selectable per intent. High-impact work requires a spec and a human approval. When a spec is required, a read-only review judges the current text, and editing that text invalidates the verdict. Machine approval is its own switch, and high-impact intents stay on human approval. After a pull request exists, review and repair can run from the queue or from the intent title bar. Pull requests open on GitHub or GitLab.
+
+**Worktree.** The workspace default gives each intent its own Git worktree, so parallel work keeps separate checkouts. A workspace can instead stay on the current branch. Intents then share one checkout, the queue runs one of them at a time, and delivery is an aggregate view.
+
+**Delivery.** Many intents point at one delivery branch. Their pull requests land there. When those pulls are merged and you have verified the result, one delivery pull request carries the batch to the mainline. c3 opens that pull request and leaves the merge with you. A delivery belongs to a single repository.
+
+**Automation and the queue.** An automation fires on a schedule (with an optional daily window), on a system event, or from another automation. Each run has its own session. With the workbench tools mounted, that run can open intents and discussions. The intent queue then develops every intent marked `automate`, by priority and then by dependency. A failure backs off and parks that intent, and anything waiting on it stays blocked. A permission wait that times out is parked as your to-do; the decision stays yours.
+
+## What you work with
+
+<p align="center">
+  <img src="handbook/images/c3-sessions.png" alt="Sessions in a workspace" width="49%" />
+  <img src="handbook/images/c3-model-provider.png" alt="Named model providers" width="49%" />
+</p>
+
+**Console.** Two views: Workspace for one project's sessions and ledgers, Workcenter for the cross-workspace overview, the notification inbox, and chat robots. The activity stream shows text, tool use, permission prompts, and consensus. The composer accepts slash commands, voice, and images, and holds a queue you can edit. The interface is localized in English, Simplified Chinese, Japanese, Korean, and Russian.
+
+**Agents.** A profile is a vendor, a model, and a connection: a named model provider, or that vendor's CLI login. Cursor always uses CLI login. Unspecified work uses the default profile. Intent, spec, review, work, automation, and the other roles can each name their own. Same-vendor profiles fall back in list order, and a fallback chain can degrade further. A vendor whose host CLI cannot be found cannot start a new run.
+
+**Memory.** A work session can record a preference, a constraint, or a lesson for later work sessions in the same workspace. Workspace settings list those memories and can remove one.
+
+**Code browser.** Inside a registered workspace you can list the worktree, read text, run a bounded search, and see changes, staged files, and untracked files. An embedded work session answers questions about that code. The browser itself stays read-only; edits go through the session and the permission gateway.
+
+**Sandbox.** Off until a workspace enables it, then applied to the session kinds you select. Runs enter process-level isolation through [arapuca](https://github.com/sergio-correia/arapuca): deny-by-default paths, no container, no injected vendor secret. A missing driver fails the run.
+
+**Accounts.** Off by default. With no accounts, the local principal sees every workspace. The first account you create is the sole administrator and the only one who changes global configuration. Binding a non-loopback address waits until that administrator exists; the settings panel recommends turning authentication on before you expose the port.
+
+Every user-visible capability is indexed, one line each, in [`doc/features.md`](doc/features.md).
+
+## Single binary
+
+One native executable per platform. Vendor CLIs are not inside it.
+
+| Vendor      | How c3 finds it                                                                     |
+| ----------- | ----------------------------------------------------------------------------------- |
+| Claude Code | Installed under `~/.c3/vendor/claude`, or `$CLAUDE_PATH`, or `claude` on `PATH`     |
+| Codex       | Installed under `~/.c3/vendor/codex`, or `$CODEX_PATH`, or `codex` on `PATH`        |
+| Cursor      | `cursor-agent` from Cursor's installer, or `$CURSOR_PATH`                           |
+| DSH         | Experimental. Under `~/.c3/vendor/dsh`, or `$DSH_PATH`. Needs Node.js 24.9 or newer |
+
+The header shows self-update progress and offers restart. The download is checksum-checked, and the restart follows how this process is already owned: service, daemon, or foreground. A package-manager install is upgraded by that manager, and console self-update stands aside. The desktop channel replaces the whole app, shell and binary together.
 
 ```bash
-./c3 --port 3000 --host 0.0.0.0 --daemon
+c3 upgrade              # download, verify, replace — the process keeps running
+c3 upgrade --check
+c3 restart              # the service or the daemon loads the new binary
 ```
 
-#### OS service (`c3 install` / `c3 uninstall`)
+### OS service
+
+`c3 install` registers a per-user service, with no root step. The unit runs `c3 start` with the `--port`, `--host`, and `--db` you pass at install time. `--daemon` is the background process for when you skip the service manager.
+
+| Platform | Registration                                                  |
+| -------- | ------------------------------------------------------------- |
+| Linux    | systemd user unit `~/.config/systemd/user/c3.service`         |
+| macOS    | launchd agent `~/Library/LaunchAgents/center.c3.server.plist` |
+| Windows  | a logon task in Task Scheduler                                |
 
 ```bash
-c3 install # registers c3 as a **per-user** OS service (no root/admin required) that runs
-c3 start # under the platform's service manager. The current `--port`/`--host`/`--settings`
-c3 uninstall # removes the current platform's registration and is idempotent. It **only**
+c3 install --port 3000
+c3 uninstall    # removes the service and keeps your data; repeating it is safe
 ```
 
-### External MCP access
+On Linux, `loginctl enable-linger` keeps the user service alive after logout. Desktop login-at-boot is independent of this service. Enable one of them.
 
-Point an agent c3 did not start — an independent Claude Code / Codex session, a
-CI job, a monitoring script — at this deployment over MCP. The endpoint carries no
-credential: the key rides `Authorization: Bearer`, the workspace rides
-`X-C3-Workspace`.
+## External MCP
+
+An agent c3 did not start — another Claude Code or Codex session, a CI job, a script — can call this deployment over MCP. The URL carries no secret. The key is `Authorization: Bearer`. The workspace is `X-C3-Workspace`.
 
 ```bash
-export C3_MCP_KEY='c3k_…'   # from the one-time reveal; keep it out of the command line
+export C3_MCP_KEY='c3k_…'   # copied from the one-time reveal
 
-# Claude Code
 claude mcp add --transport http c3 "http://<host>:3000/mcp" \
   --header "Authorization: Bearer $C3_MCP_KEY" \
   --header "X-C3-Workspace: <workspace-name>"
@@ -186,85 +216,32 @@ env_http_headers = { "X-C3-Workspace" = "C3_MCP_WORKSPACE" }
 }
 ```
 
-1. **Generate a key** in _Workspace Settings → External MCP access_. That page
-   administers the key; it does not grant the workspace it lives on. Which
-   workspaces the key reaches is decided by its owner's administrator-managed
-   scope. The plaintext is shown **once** — it is stored only as a salted `scrypt`
-   hash and can never be recovered, only replaced.
-2. **Open the listener** with `--host` (above) if the client is on another machine.
-   A non-loopback bind with no configured administrator makes `/mcp` answer 503
-   until you configure one.
-3. **Pick the workspace per session.** One key can serve every workspace its owner
-   is allowed into; `X-C3-Workspace` chooses which one at initialization. Switching
-   means starting a new session, not a new key.
-4. **Grant write tools explicitly if needed.** A new key can only read:
-   `find_intents`, `view_intent`, `find_discussions`, `view_discussion`,
-   `publish_event`, plus `list_workspaces` / `whoami`, which report the key's own
-   reach so a client never has to probe for it. Anything that changes c3 state
-   (`save_intents`, `submit_spec_review`, `start_session_for_intent`, …) must be
-   ticked in the key's tool scope, behind a risk confirmation — it really does
-   change c3 state. A write may target another workspace in the key's reach with
-   an optional `workspaceName` argument; every attempt is authorized again for
-   that call and recorded in c3's write-audit trail.
-5. **Revoke when done.** Revoking a key in Workspace Settings takes effect on its
-   very next request and closes any MCP session it already had open.
+Create the key under **Personal settings → External MCP keys**. The plaintext appears once and is stored as a salted scrypt hash. A new key receives the read-only default: `find_intents`, `view_intent`, `find_discussions`, `view_discussion`, `publish_event`, `list_workspaces`, and `whoami`. That page creates, resets, and revokes keys, and leaves this tool set in place.
 
-> **Security.** Plain HTTP exposes the bearer token to anyone on the network. c3
-> does not ship or require TLS: put it behind your own HTTPS reverse proxy before
-> exposing it beyond the local machine, and suppress sensitive headers in its logs.
-> c3 itself never logs the `Authorization` value.
->
-> `X-C3-Workspace` is a c3 HTTP extension, not an MCP protocol field — MCP's
-> Streamable HTTP transport defines protocol headers such as `Mcp-Session-Id` and
-> leaves tenant selection to the application. Clients that cannot send arbitrary
-> headers cannot use this endpoint, and there is no fallback. Claude.ai custom
-> connectors need an OAuth-capable server, which c3 is not, so they are not
-> supported by this static-key endpoint.
+The workspaces a key can reach are the owning account's scope. An administrator edits that scope in **System settings → Users and access**, and every call resolves it again. **Workspace settings → Access** is the read-only list of who currently reaches that workspace.
 
-### Connect a Feishu bot
+While c3 is bound to loopback and authentication is off, a local client may call `/mcp` without a key. Binding any other address before an administrator exists makes `/mcp` answer 503, including for loopback callers, until you configure one or bind loopback again. Revoking a key applies on the next request and closes sessions that key already held.
 
-Bring c3's agents into a Feishu group: `@` the bot with a question, c3 runs one
-unattended turn in the bot's own directory, and only the final answer goes back
-to the chat — tool calls, intermediate reasoning, and file contents never leave
-c3. Manage it in **Workcenter → Chat robots** (the "New robot" action is
-admin-only).
+`X-C3-Workspace` is selected at initialize and fixed for the session. It is a c3 header, so a client that cannot send one cannot use the endpoint. Claude.ai custom connectors require an OAuth authorization server; this endpoint uses a static key.
 
-1. **Create the app.**
-   - **One-click (Feishu China region only).** Pick platform Feishu, click
-     _Create Feishu app_, and scan the QR with an admin account (official Device
-     Authorization). c3 registers a bot-only app with the minimum scope —
-     `im:message:send_as_bot`, `im:message.group_at_msg:readonly`,
-     `im:message.p2p_msg:readonly`, `application:bot.basic_info:read`, event
-     `im.message.receive_v1` — and switches it to long-connection automatically.
-     If that last step can't complete, you land in `manual_setup_required` with
-     the credentials already filled in; finish step 2 by hand.
-   - **Manual.** Create a bot app yourself at open.feishu.cn/app, grant the four
-     scopes and the event above, then paste its App ID / App Secret into the form.
-2. **Long connection, not a webhook.** In the app's _Event & Callback_ settings,
-   set the subscription method to **long connection** and add the
-   `im.message.receive_v1` event — the one-click path does this for you; a
-   manually created app needs it checked by hand, or the bot connects but never
-   receives messages.
-3. **Pick vendor, agent, and tools.** Choose which vendor/agent runs the turn and
-   tick its tool allowlist. A new robot defaults to read-only; write/exec tools
-   need an explicit admin tick, one at a time.
-4. **Enable it.** A new robot is created disabled. Enabling asks an admin to
-   confirm the outbound reach (which chats/DMs it may answer in) once, on the
-   record — skip that and the server refuses to enable it.
-5. **Bind your IM identity.** Each sender links their Feishu account to their c3
-   account once, from _Personal settings → IM identity_, before the bot will
-   answer them; an unbound sender only gets a fixed instruction to bind.
-6. **Talk to it.** Group chats require `@mention` by default; DMs are closed by
-   default (`disabled` — switch to `allowlist` or `open` if you want them).
+c3 does not terminate TLS. Place your own HTTPS proxy in front of any listener that leaves the machine, and keep `Authorization` out of the proxy log. c3 omits that header value from its own logs.
+
+## Feishu
+
+In **Workcenter → Chat robots**, an administrator connects a Feishu bot. A bound person `@`s it in a group, c3 runs one unattended turn in the robot's own directory, and the reply comes back to that chat. While the turn runs, the chat sees a fixed progress notice. When the turn ends, it receives the final answer. Tool calls, intermediate reasoning, file contents, and the transcript stay in c3.
+
+1. **Create the app.** On Feishu's China region, **Create Feishu app** walks an administrator through the official device-authorization QR. c3 registers a bot-only app with `im:message:send_as_bot`, `im:message.group_at_msg:readonly`, `im:message.p2p_msg:readonly`, `application:bot.basic_info:read`, and the event `im.message.receive_v1`, then switches the subscription to a long connection. If that last step stops short, the credentials are already in the form and the robot sits in `manual_setup_required`. You can also create the app at open.feishu.cn and paste the App ID and App Secret.
+2. **Long connection.** The subscription method is a long connection, with `im.message.receive_v1` added. A hand-created app needs that event checked; otherwise the bot connects and receives nothing.
+3. **Vendor, agent, and tools.** Pick who runs the turn. A new robot is read-only. Write and exec tools are separate administrator ticks.
+4. **Enable.** A new robot is created disabled. Enabling records an administrator's confirmation of which chats and direct messages it may answer. Skipping that confirmation leaves the robot disabled.
+5. **Bind.** Each sender links their Feishu account once, from **Personal settings → IM identity**. Until they do, the bot answers only with the instruction to bind.
+6. **Talk.** Group messages require an `@mention`. Direct messages stay closed until you switch them to an allowlist or to open.
 
 ## Documentation
 
-- **Handbook:** [English](handbook/README.md#english) |
-  [简体中文](handbook/README.md#简体中文) — getting started guides for c3,
-  discussions, multi-agent consensus, intents, SDD, delivery, and automation engineering.
-- **[Development guide](doc/develop.md)** — build from source, tests, single binary, and release.
-- **[`doc/`](doc/)** — architecture spec, ADRs, domain specs, and flows (the source of
-  truth kept in sync with the code).
+- **Handbook** — [简体中文](handbook/README.md#简体中文) · [English](handbook/README.md#english). Install, intents, spec-driven development, delivery, discussions, consensus, and automation.
+- **Feature index** — [`doc/features.md`](doc/features.md). Every user-visible capability, one line each. Domain contracts live beside it under [`doc/`](doc/).
+- **Development** — [`doc/develop.md`](doc/develop.md). Build, test, and release from this tree.
 
 ## License
 

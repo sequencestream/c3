@@ -1474,6 +1474,24 @@ describe('WorkspaceSetting.vue — automation tab', () => {
     expect(payload.devSkill).toBe('/my-skill')
   })
 
+  it('defaults queue scheduling interval to 1 minute and saves each option', async () => {
+    const w = mountWs(null)
+    const select = w.find('[data-testid="queue-scheduler-interval-minutes"]')
+      .element as HTMLSelectElement
+    expect(select.value).toBe('1')
+    await w.find('[data-testid="queue-scheduler-interval-minutes"]').setValue('30')
+    await w.find(SAVE.automation).trigger('click')
+    expect(
+      (w.emitted('save') as [WorkspaceSettingType][])[0][0].queueSchedulerIntervalMinutes,
+    ).toBe(30)
+
+    const w2 = mountWs(cfg({ queueSchedulerIntervalMinutes: 10 }))
+    expect(
+      (w2.find('[data-testid="queue-scheduler-interval-minutes"]').element as HTMLSelectElement)
+        .value,
+    ).toBe('10')
+  })
+
   it('can turn off queue auto-merge after it was enabled', async () => {
     const w = mountWs(cfg({ queueAutoMergeEnabled: true }))
     const toggle = w.find('[data-testid="queue-auto-merge-enabled"]').element as HTMLInputElement

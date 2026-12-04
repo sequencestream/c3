@@ -1,6 +1,6 @@
 /**
- * Per-workspace scheduling loop: one tool-agent round, then a 60s cooldown
- * before the next round while the queue is running and still has tracked intents.
+ * Per-workspace scheduling loop: one tool-agent round, then a workspace-configured
+ * cooldown before the next round while the queue is running and still has tracked intents.
  */
 import { randomUUID } from 'node:crypto'
 import { buildQueueSchedulerTools, hasTrackedQueueIntents } from './queue-scheduler-tools.js'
@@ -12,21 +12,26 @@ import {
 } from './queue-scheduler-state.js'
 import { getQueueControl } from './queue-store.js'
 import { listIntents } from './store.js'
-import { getQueueAutoMergeEnabled } from '../../kernel/config/index.js'
+import { getQueueAutoMergeEnabled, getQueueSchedulerRoundMs } from '../../kernel/config/index.js'
 import { mergeAuthorized } from './merge-authority.js'
 import { getQueueIntentMetaById } from './queue-store.js'
 import { resolveWorkspaceRoot } from '../../state.js'
 import { runSchedulingAgentRound } from './queue-scheduler-session.js'
 
-/** Cooldown between scheduling rounds (injectable in tests). */
-export let queueSchedulerRoundMs = 60_000
+/** Optional uniform round delay override — unit tests only; production uses per-workspace config. */
+let testRoundMsOverride: number | null = null
 
 export function setQueueSchedulerRoundMsForTests(ms: number): void {
-  queueSchedulerRoundMs = ms
+  testRoundMsOverride = ms
 }
 
 export function resetQueueSchedulerRoundMsForTests(): void {
-  queueSchedulerRoundMs = 60_000
+  testRoundMsOverride = null
+}
+
+function roundDelayMs(workspacePath: string): number {
+  if (testRoundMsOverride !== null) return testRoundMsOverride
+  return getQueueSchedulerRoundMs(workspacePath)
 }
 
 type Clock = () => number
@@ -79,7 +84,7 @@ class QueueSchedulingLoop {
       }
     } catch (err) {
       console.error(`[c3:queue] 调度轮预检失败 (${this.workspacePath}):`, err)
-      this.scheduleRound(queueSchedulerRoundMs)
+      this.scheduleRound(roundDelayMs(this.workspacePath))
       return
     }
     if (!preflight.running) {
@@ -102,7 +107,7 @@ class QueueSchedulingLoop {
       getQueueControl(this.workspacePath).state === 'running' &&
       hasTrackedQueueIntents(this.workspacePath)
     ) {
-      this.scheduleRound(queueSchedulerRoundMs)
+      this.scheduleRound(roundDelayMs(this.workspacePath))
     } else {
       this.stop()
     }

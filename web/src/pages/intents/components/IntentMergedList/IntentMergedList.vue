@@ -46,6 +46,8 @@ const emit = defineEmits<{
   'set-automate': [intentId: string, automate: boolean]
   'action-target': [target: ActionTarget]
   'new-intent': []
+  /** Desktop list resize shell hides the column splitter while collapsed. */
+  'collapsed-change': [collapsed: boolean]
 }>()
 
 const mobileActionsOpen = ref(false)
@@ -57,6 +59,7 @@ const emptyGuideVisible = ref(true)
 
 // ---- 折叠态 ----
 const collapsed = usePersistentToggle('c3.intentMergedListCollapsed')
+watch(collapsed, (v) => emit('collapsed-change', v), { immediate: true })
 const toggleLabel = computed(() => panelToggleLabel(collapsed.value))
 
 function togglePanel(): void {

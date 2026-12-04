@@ -764,7 +764,7 @@ describe('the auto-merge trigger', () => {
     expect(out.actions).toHaveLength(0)
   })
 
-  it('a merge holds a concurrency slot exactly as review and fix do', () => {
+  it('does not start a second merge while another intent’s merge is in flight', () => {
     const out = reconcileQueue(
       input({
         automationConcurrency: 1,
@@ -783,10 +783,159 @@ describe('the auto-merge trigger', () => {
             mergeAuthorized: true,
           }),
         ],
+        meta: { merging: meta('merging', { mergePhase: 'running' }) },
         relayInFlight: ['merging'],
       }),
     )
     expect(out.actions).toHaveLength(0)
-    expect(decisionFor(out, 'waiting')?.reason).toBe('blocked_concurrency_gate')
+    const waiting = decisionFor(out, 'waiting')
+    expect(waiting?.reason).not.toBe('blocked_concurrency_gate')
+    expect(waiting?.reason).toBe('pr_review_waiting')
+  })
+
+  it('starts at most one new merge per pass when several intents are merge-ready', () => {
+    const out = reconcileQueue(
+      input({
+        automationConcurrency: 4,
+        intents: [
+          relayIntent({
+            id: 'a',
+            createdAt: 1,
+            reviewStatus: 'approved',
+            reviewSessionId: 'rev-a',
+            mergeAuthorized: true,
+          }),
+          relayIntent({
+            id: 'b',
+            createdAt: 2,
+            reviewStatus: 'approved',
+            reviewSessionId: 'rev-b',
+            mergeAuthorized: true,
+          }),
+        ],
+      }),
+    )
+    expect(out.actions.filter((a) => a.kind === 'merge_prs')).toHaveLength(1)
+    expect(mergeAction(out, 'a')).not.toBeNull()
+    expect(decisionFor(out, 'b')?.reason).toBe('pr_review_waiting')
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Auto-merge while another intent holds the session cap
+// ---------------------------------------------------------------------------
+
+describe('merge at session capacity', () => {
+  function mergeReady(id: string, over: Partial<QueueIntentFact> = {}): QueueIntentFact {
+    return relayIntent({
+      id,
+      reviewStatus: 'approved',
+      reviewSessionId: `${id}-rev`,
+      mergeAuthorized: true,
+      ...over,
+    })
+  }
+
+  function devTodo(id: string, createdAt: number): QueueIntentFact {
+    return relayIntent({
+      id,
+      status: 'todo',
+      hasActivePr: false,
+      prStatus: null,
+      reviewStatus: null,
+      reviewSessionId: null,
+      lastWorkSessionId: null,
+      createdAt,
+    })
+  }
+
+  it('merges a ready intent while a review relay holds the only slot', () => {
+    const out = reconcileQueue(
+      input({
+        automationConcurrency: 1,
+        intents: [
+          relayIntent({
+            id: 'a',
+            reviewStatus: 'pending',
+            reviewSessionId: 'a-rev',
+          }),
+          mergeReady('b', { createdAt: 2 }),
+        ],
+        relayInFlight: ['a'],
+      }),
+    )
+    expect(mergeAction(out, 'b')).toMatchObject({ kind: 'merge_prs', intentId: 'b' })
+    expect(decisionFor(out, 'b')).toMatchObject({ action: 'merge_prs', reason: 'pr_merging' })
+    expect(decisionFor(out, 'a')?.reason).toBe('running')
+    expect(out.actions.some((a) => a.kind === 'launch_review' && a.intentId === 'a')).toBe(false)
+  })
+
+  it('merges while a live review session occupies the cap', () => {
+    const out = reconcileQueue(
+      input({
+        automationConcurrency: 1,
+        intents: [
+          relayIntent({ id: 'a', reviewSessionId: 'a-rev' }),
+          mergeReady('b', { createdAt: 2 }),
+        ],
+        relayRuns: [{ sessionId: 'a-rev', alive: true }],
+      }),
+    )
+    expect(mergeAction(out, 'b')).not.toBeNull()
+    expect(decisionFor(out, 'a')?.reason).toBe('pr_review_waiting')
+    expect(decisionFor(out, 'b')?.reason).toBe('pr_merging')
+  })
+
+  it('merges while a fix relay holds the only slot', () => {
+    const out = reconcileQueue(
+      input({
+        automationConcurrency: 1,
+        intents: [
+          relayIntent({
+            id: 'a',
+            reviewStatus: 'rejected',
+            fixStatus: 'pending',
+            fixSessionId: 'a-fix',
+            reviewFixRounds: 1,
+          }),
+          mergeReady('b', { createdAt: 2 }),
+        ],
+        relayInFlight: ['a'],
+      }),
+    )
+    expect(mergeAction(out, 'b')).not.toBeNull()
+    expect(decisionFor(out, 'a')?.reason).toBe('running')
+  })
+
+  it('still blocks a new development session behind the cap', () => {
+    const out = reconcileQueue(
+      input({
+        automationConcurrency: 1,
+        intents: [
+          relayIntent({ id: 'a', reviewStatus: 'pending', reviewSessionId: 'a-rev' }),
+          mergeReady('b', { createdAt: 2 }),
+          devTodo('c', 3),
+        ],
+        relayInFlight: ['a'],
+      }),
+    )
+    expect(mergeAction(out, 'b')).not.toBeNull()
+    expect(decisionFor(out, 'c')?.reason).toBe('blocked_concurrency_gate')
+  })
+
+  it('kernelAutoMerge off leaves merge for the scheduling agent', () => {
+    const out = reconcileQueue(
+      input({
+        automationConcurrency: 1,
+        kernelAutoMerge: false,
+        intents: [
+          relayIntent({ id: 'a', reviewSessionId: 'a-rev' }),
+          mergeReady('b', { createdAt: 2 }),
+        ],
+        relayRuns: [{ sessionId: 'a-rev', alive: true }],
+      }),
+    )
+    expect(mergeAction(out, 'b')).toBeNull()
+    expect(decisionFor(out, 'b')?.detail).toContain('调度 Agent')
   })
 })

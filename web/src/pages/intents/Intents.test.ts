@@ -666,7 +666,6 @@ describe('Intents.vue — desktop list resize', () => {
     await nextTick()
     vi.spyOn(host, 'getBoundingClientRect').mockReturnValue({ width: containerWidth } as DOMRect)
     await nextTick()
-    const listHost = wrapper.get('[data-testid="intents-list-host"]')
     const splitter = wrapper.get('[data-testid="intents-col-splitter"]')
     await splitter.trigger('pointerdown', { clientX: 300, pointerId: 1, button: 0 })
     window.dispatchEvent(new PointerEvent('pointermove', { clientX: 5000, pointerId: 1 }))
@@ -679,6 +678,76 @@ describe('Intents.vue — desktop list resize', () => {
         }),
       ),
     )
+    wrapper.unmount()
+  })
+
+  it('keeps aria-valuemax at least aria-valuemin when layout max is below W', async () => {
+    const containerWidth = INTENT_LIST_WIDTH_DESKTOP + 200
+    host.style.width = `${containerWidth}px`
+    vi.spyOn(window, 'innerWidth', 'get').mockReturnValue(containerWidth)
+    vi.spyOn(host, 'getBoundingClientRect').mockReturnValue({ width: containerWidth } as DOMRect)
+
+    const wrapper = mountIntentsDesktop(
+      [intent({ id: 'a', status: 'todo', priority: 'P1' })],
+      undefined,
+      host,
+    )
+    await nextTick()
+    const splitter = wrapper.get('[data-testid="intents-col-splitter"]')
+    expect(splitter.attributes('aria-valuemin')).toBe(String(INTENT_LIST_WIDTH_DESKTOP))
+    expect(splitter.attributes('aria-valuemax')).toBe(String(INTENT_LIST_WIDTH_DESKTOP))
+    wrapper.unmount()
+  })
+
+  it('clears in-flight drag on window blur so arrow keys adjust width again', async () => {
+    const wrapper = mountIntentsDesktop(
+      [intent({ id: 'a', status: 'todo', priority: 'P1' })],
+      undefined,
+      host,
+    )
+    await nextTick()
+    const listHost = wrapper.get('[data-testid="intents-list-host"]')
+    const splitter = wrapper.get('[data-testid="intents-col-splitter"]')
+    const before = listHost.attributes('style')
+    await splitter.trigger('pointerdown', { clientX: 400, pointerId: 1, button: 0 })
+    const mid = 1200
+    window.dispatchEvent(
+      new PointerEvent('pointermove', {
+        clientX: 400 + (mid - INTENT_LIST_WIDTH_DESKTOP),
+        pointerId: 1,
+      }),
+    )
+    await nextTick()
+    expect(listHost.attributes('style')).toContain(`${mid}px`)
+    window.dispatchEvent(new Event('blur'))
+    await nextTick()
+    expect(listHost.attributes('style')).toBe(before)
+    await splitter.trigger('keydown', { key: 'ArrowRight' })
+    await nextTick()
+    expect(splitter.attributes('aria-valuenow')).toBe(String(INTENT_LIST_WIDTH_DESKTOP + 16))
+    wrapper.unmount()
+  })
+})
+
+describe('Intents.vue — mobile list host', () => {
+  let controller: MatchMediaController
+
+  beforeEach(() => {
+    controller = new MatchMediaController()
+    controller.install()
+    controller.setWidth(390)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('does not set desktop inline width on the list host', async () => {
+    const wrapper = mountIntents([intent({ id: 'a', status: 'todo', priority: 'P1' })])
+    await nextTick()
+    const listHost = wrapper.get('[data-testid="intents-list-host"]')
+    expect(listHost.attributes('style')).toBeUndefined()
+    expect(listHost.classes()).not.toContain('intents-list-host--resized')
     wrapper.unmount()
   })
 })

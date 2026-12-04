@@ -239,6 +239,8 @@ const listPaneWidthPx = computed(() =>
 )
 
 const listMaxWidth = computed(() => maxIntentListWidth(listResizeClamp.value))
+/** aria-valuemax must not fall below aria-valuemin when the container is narrower than W. */
+const listAriaMaxWidth = computed(() => Math.max(listDefaultWidth.value, listMaxWidth.value))
 
 let dragPointerId: number | null = null
 let dragStartX = 0
@@ -291,6 +293,7 @@ function onSplitterMove(event: PointerEvent): void {
 function stopSplitterDrag(): void {
   splitterDragging.value = false
   dragPointerId = null
+  dragListWidth.value = null
   window.removeEventListener('pointermove', onSplitterMove)
   window.removeEventListener('pointerup', onSplitterDragEnd)
   window.removeEventListener('pointercancel', onSplitterDragEnd)
@@ -612,7 +615,7 @@ defineExpose({
           :aria-label="t('intent.list.splitter.aria')"
           :aria-valuenow="listPaneWidthPx"
           :aria-valuemin="listDefaultWidth"
-          :aria-valuemax="listMaxWidth"
+          :aria-valuemax="listAriaMaxWidth"
           :class="{ dragging: splitterDragging }"
           @pointerdown="onSplitterDown"
           @keydown="onSplitterKey"
@@ -798,9 +801,19 @@ defineExpose({
 }
 .intents-list-host--resized :deep(.req-list),
 .intents-list-host--resized :deep(.req-list.collapsed) {
+  flex: 1;
   width: 100%;
   min-width: 0;
+  min-height: 0;
   transition: none;
+}
+@media (max-width: 767px) {
+  .intents-list-host {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
 }
 .intents-col-splitter {
   position: absolute;

@@ -205,9 +205,9 @@ describe('WorkspaceSetting.vue — per-vendor default mode', () => {
     const w = mountWs(null)
     // 默认 Agent + 7 个角色覆盖 + 4 vendor row-labels + devSkill + rounds + speechChars
     // + gitBranchMode + defaultMainBranch + default-visible SDD spec root
-    // + fast-spec 两个阈值 + automation cap + 工作 Agent + 会话保存天数 = 23
+    // + fast-spec 两个阈值 + automation cap + 队列调度间隔 + 工作 Agent + 会话保存天数 = 24
     const labels = w.findAll('.project-config-row-label')
-    expect(labels).toHaveLength(23)
+    expect(labels).toHaveLength(24)
     expect(labels[0].text()).toBeTruthy()
   })
 

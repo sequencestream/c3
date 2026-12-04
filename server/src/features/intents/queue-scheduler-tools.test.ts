@@ -12,6 +12,7 @@ vi.mock('../../state.js', () => ({
 
 vi.mock('../../kernel/config/index.js', () => ({
   getQueueAutoMergeEnabled: vi.fn(() => false),
+  getQueueSchedulerRoundMs: vi.fn(() => 60_000),
 }))
 
 vi.mock('./store.js', () => ({

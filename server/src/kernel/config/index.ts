@@ -65,13 +65,16 @@ import type {
   VendorId,
 } from '@ccc/shared/protocol'
 import {
+  DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES,
   PENDING_SESSION_PREFIX,
+  QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS,
   SESSION_KINDS,
   VENDOR_IDS,
   WORKSPACE_AGENT_REF_FIELDS,
   WORKSPACE_ROLE_AGENT_FIELDS,
   isVendorId,
 } from '@ccc/shared/protocol'
+import type { QueueSchedulerIntervalMinutes } from '@ccc/shared/protocol'
 import { normalizeAgentRef, resolveDefaultAgentId } from '@ccc/shared'
 import type { SandboxExtraMount, SessionKind } from '@ccc/shared/protocol'
 import {
@@ -819,6 +822,9 @@ export function normalizeWorkspaceSetting(
     rec.specMachineApprovalEnabled,
   )
   const queueAutoMergeEnabled = normalizeQueueAutoMergeEnabled(rec.queueAutoMergeEnabled)
+  const queueSchedulerIntervalMinutes = normalizeQueueSchedulerIntervalMinutes(
+    rec.queueSchedulerIntervalMinutes,
+  )
   const fastSpecMaxFiles = normalizeFastSpecMaxFiles(rec.fastSpecMaxFiles)
   const fastSpecMaxLines = normalizeFastSpecMaxLines(rec.fastSpecMaxLines)
   const forge = normalizeWorkspaceForge(rec.forge)
@@ -846,6 +852,7 @@ export function normalizeWorkspaceSetting(
     sddEnabled,
     automationEnabled,
     automationConcurrency,
+    queueSchedulerIntervalMinutes,
     fastSpecMaxFiles,
     fastSpecMaxLines,
     ...(defaultMainBranch ? { defaultMainBranch } : {}),
@@ -900,6 +907,29 @@ function normalizeQueueAutoMergeEnabled(raw: unknown): boolean {
 /** Whether the automation queue may merge queue-reviewed intent PRs via MCP. */
 export function getQueueAutoMergeEnabled(workspacePath: string): boolean {
   return loadWorkspaceSetting(workspacePath).queueAutoMergeEnabled === true
+}
+
+const queueSchedulerIntervalSet = new Set<number>(QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS)
+
+/** Normalize per-workspace queue scheduling round interval (minutes). */
+export function normalizeQueueSchedulerIntervalMinutes(
+  raw: unknown,
+): QueueSchedulerIntervalMinutes {
+  const n = typeof raw === 'number' ? raw : Number(raw)
+  if (!Number.isFinite(n)) return DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES
+  const floored = Math.floor(n)
+  if (queueSchedulerIntervalSet.has(floored)) {
+    return floored as QueueSchedulerIntervalMinutes
+  }
+  return DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES
+}
+
+/** Milliseconds between scheduling Agent rounds for a workspace (from saved config). */
+export function getQueueSchedulerRoundMs(workspacePath: string): number {
+  const minutes = normalizeQueueSchedulerIntervalMinutes(
+    loadWorkspaceSetting(workspacePath).queueSchedulerIntervalMinutes,
+  )
+  return minutes * 60_000
 }
 
 /**

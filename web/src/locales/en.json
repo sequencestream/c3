@@ -3782,6 +3782,23 @@
           "label": "Concurrent dev intents"
         }
       },
+      "queueSchedulerInterval": {
+        "title": {
+          "label": "Intent queue scheduling interval"
+        },
+        "hint": "After each scheduling agent round ends while the queue is still running and has tracked intents, wait this long before the next round. The first round after you start the queue runs immediately. Default 1 minute. Changing this does not reschedule a countdown that is already in progress — the new value applies from the next wait after a round ends.",
+        "field": {
+          "label": "Scheduling interval"
+        },
+        "options": {
+          "1": "1 minute",
+          "2": "2 minutes",
+          "5": "5 minutes",
+          "10": "10 minutes",
+          "30": "30 minutes",
+          "60": "60 minutes"
+        }
+      },
       "queueAutoMerge": {
         "title": {
           "label": "Queue auto-merge MRs"

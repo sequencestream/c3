@@ -37,6 +37,8 @@ import {
   GIT_BRANCH_MODES,
   SESSION_KINDS,
   WORKSPACE_ROLE_AGENT_FIELDS,
+  QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS,
+  DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES,
 } from '@ccc/shared/protocol'
 import { useTypedI18n, type LocaleKey } from '@/i18n'
 import { translateUiError } from '@/i18n/errors'
@@ -242,7 +244,12 @@ const TAB_FIELDS: Record<WsTab, (keyof WorkspaceSetting)[]> = {
     'fastSpecMaxLines',
   ],
   skillRepos: ['skillRepos'],
-  automation: ['automationEnabled', 'automationConcurrency', 'queueAutoMergeEnabled'],
+  automation: [
+    'automationEnabled',
+    'automationConcurrency',
+    'queueSchedulerIntervalMinutes',
+    'queueAutoMergeEnabled',
+  ],
   sessions: ['sessionRetentionDays'],
   observability: [],
   externalMcp: [],
@@ -384,6 +391,8 @@ function buildSeed(
     sessionRetentionDays: config?.sessionRetentionDays ?? 15,
     automationEnabled: config?.automationEnabled ?? true,
     automationConcurrency: config?.automationConcurrency ?? DEFAULT_AUTOMATION_CONCURRENCY,
+    queueSchedulerIntervalMinutes:
+      config?.queueSchedulerIntervalMinutes ?? DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES,
     queueAutoMergeEnabled: config?.queueAutoMergeEnabled === true,
     // Absent ⇒ '' ⇒ "inherit the system default". Rendered as the leading option, and
     // never filled with the inherited value: storing that would turn a live
@@ -921,6 +930,12 @@ function buildTabPayload(
     case 'automation': {
       payload.automationEnabled = src.automationEnabled
       payload.automationConcurrency = src.automationConcurrency
+      const rawInterval = src.queueSchedulerIntervalMinutes
+      payload.queueSchedulerIntervalMinutes = QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS.includes(
+        rawInterval as (typeof QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS)[number],
+      )
+        ? (rawInterval as (typeof QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS)[number])
+        : DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES
       payload.queueAutoMergeEnabled = src.queueAutoMergeEnabled === true
       break
     }
@@ -1771,6 +1786,37 @@ const parkRecoveryRateText = computed(() => {
               step="1"
               data-testid="automation-concurrency"
             />
+          </div>
+        </section>
+
+        <section class="project-config-section">
+          <p class="project-config-section-title">
+            {{ t('workspaceSetting.automation.queueSchedulerInterval.title.label') }}
+          </p>
+          <p class="project-config-hint">
+            {{ t('workspaceSetting.automation.queueSchedulerInterval.hint') }}
+          </p>
+          <div class="project-config-row">
+            <span class="project-config-row-label">{{
+              t('workspaceSetting.automation.queueSchedulerInterval.field.label')
+            }}</span>
+            <select
+              v-model.number="draft.queueSchedulerIntervalMinutes"
+              class="project-config-field"
+              data-testid="queue-scheduler-interval-minutes"
+            >
+              <option
+                v-for="minutes in QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS"
+                :key="minutes"
+                :value="minutes"
+              >
+                {{
+                  t(
+                    `workspaceSetting.automation.queueSchedulerInterval.options.${minutes}` as LocaleKey,
+                  )
+                }}
+              </option>
+            </select>
           </div>
         </section>
 

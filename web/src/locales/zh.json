@@ -4381,6 +4381,7 @@
       "attached_running": "挂接到仍在运行的会话",
       "resumed": "恢复既有会话",
       "running": "内核 run 进行中",
+      "awaiting_scheduling_dispatch": "已通过闸门,等待本轮调度 Agent 派工",
       "queue_idle": "队列已停止",
       "queue_paused": "队列已暂停",
       "snapshot_unavailable": "意图快照不可读,本轮不做任何启动",

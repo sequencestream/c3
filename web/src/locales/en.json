@@ -4381,6 +4381,7 @@
       "attached_running": "Attached to a live session",
       "resumed": "Resumed an existing session",
       "running": "A kernel run is in flight",
+      "awaiting_scheduling_dispatch": "Cleared the gates — waiting for the scheduling agent to dispatch",
       "queue_idle": "Queue stopped",
       "queue_paused": "Queue paused",
       "snapshot_unavailable": "Intent snapshot unreadable — nothing launched this pass",

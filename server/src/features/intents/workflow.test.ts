@@ -262,6 +262,7 @@ import { releaseDevLaunch, resetForTests as resetDevLinksForTests } from './dev-
 import { upsertPendingRow } from '../sessions/session-metadata-store.js'
 import {
   getQueueIntentMetaById,
+  listQueueDecisions,
   putQueueIntentMeta,
   resetQueueStoreForTests,
 } from './queue-store.js'
@@ -1035,6 +1036,70 @@ describe('automation controller — in-flight run ownership', () => {
     await flush(proj)
     // Once the run is over the queue no longer owns it.
     expect(isIntentDrivenByWorkflow(proj, 'D')).toBe(false)
+  })
+})
+
+describe('queue driver — hygiene vs dispatch records', () => {
+  const proj = '/test/queue-hygiene-align'
+
+  function hooksBag(): WorkflowHooks {
+    return {
+      runDevTurn: vi.fn((_input: RunDevTurnInput): Promise<DevTurnResult> =>
+        Promise.resolve({ outcome: 'complete', sessionId: 'real', lastMessage: 'ok' }),
+      ),
+      launchSpecRun: vi.fn(() => Promise.resolve()),
+      broadcastIntents: vi.fn(),
+      emitStatus: vi.fn(),
+      sessionExists: vi.fn(() => Promise.resolve(false)),
+      isRunning: vi.fn(() => false),
+      sessionStatus: vi.fn(() => null),
+      normalizeEvent: (core) => workflowPrRegistry.normalize(core),
+      publishEvent: vi.fn(),
+      createUserTodo: vi.fn(),
+      broadcastQueueDetail: vi.fn(),
+    }
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetWorkflowForTests()
+    resetQueueStoreForTests()
+    const rows = [makeIntent({ id: 'A', title: 'A' })]
+    vi.mocked(listIntents).mockReturnValue(rows)
+    vi.mocked(getIntent).mockImplementation((id: string) => rows.find((r) => r.id === id) ?? null)
+    vi.mocked(getGitBranchMode).mockReturnValue('worktree')
+    vi.mocked(getSddEnabled).mockReturnValue(false)
+    vi.mocked(getRuntime).mockReturnValue(undefined)
+  })
+
+  it('hygiene tick, dispatch pass, and queue detail share aligned decisions', async () => {
+    const hooks = hooksBag()
+    startWorkflow(proj, hooks, 1)
+    vi.mocked(hooks.runDevTurn).mockClear()
+    await markQueueDirty(proj)
+
+    expect(hooks.runDevTurn).not.toHaveBeenCalled()
+    const hygieneRow = listQueueDecisions(proj).find((d) => d.intentId === 'A')
+    expect(hygieneRow?.blockedGate).toBe('awaiting_scheduling_dispatch')
+    expect(hygieneRow?.action).toBe('wait')
+
+    const hygieneDetail = getQueueDetail(proj)
+    expect(hygieneDetail.items.find((i) => i.intentId === 'A')?.blockedReason).toBe(
+      'awaiting_scheduling_dispatch',
+    )
+    expect(hygieneDetail.state).toBe('running')
+
+    const { runQueueSchedulingDispatchPass } = await import('./workflow.js')
+    await runQueueSchedulingDispatchPass(proj)
+    expect(hooks.runDevTurn).toHaveBeenCalled()
+    const dispatchRow = listQueueDecisions(proj).find(
+      (d) => d.intentId === 'A' && d.blockedGate === 'selected',
+    )
+    expect(dispatchRow?.action).toBe('launch')
+
+    const dispatchDetail = getQueueDetail(proj)
+    expect(dispatchDetail.items.find((i) => i.intentId === 'A')?.blockedReason).toBe('selected')
+    expect(dispatchDetail.items.find((i) => i.intentId === 'A')?.lastAction).toBe('launch')
   })
 })
 

@@ -169,6 +169,31 @@ export type RelayCandidateFacts = Pick<
  * `merged`, when the convergence check writes `done`
  * (see `completeIntentOnPrsMerged`).
  */
+const AWAITING_SCHEDULING_DISPATCH_DETAIL = '已通过闸门,等待本轮调度 Agent 派工'
+
+/** Maps a dispatch-family decision verb to the queue action kind it must pair with. */
+const DECISION_TO_ACTION_KIND: Partial<
+  Record<QueueDecision['action'], Extract<QueueAction, { intentId: string }>['kind']>
+> = {
+  launch: 'launch',
+  resume: 'resume',
+  attach: 'attach',
+  launch_spec: 'launch_spec',
+  launch_spec_review: 'launch_spec_review',
+  approve_spec: 'machine_approve_spec',
+  launch_review: 'launch_review',
+  launch_fix: 'launch_fix',
+  merge_prs: 'merge_prs',
+}
+
+function filteredHasDispatchAction(
+  intentId: string,
+  kind: Extract<QueueAction, { intentId: string }>['kind'],
+  filtered: readonly QueueAction[],
+): boolean {
+  return filtered.some((a) => a.kind === kind && 'intentId' in a && a.intentId === intentId)
+}
+
 export function relayEngaged(r: RelayCandidateFacts): boolean {
   if (!r.worktreeMode) return false
   if (!r.automate || r.status !== 'reviewing' || !r.hasActivePr) return false
@@ -192,6 +217,49 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
    */
   let eligibleOrder: readonly QueueIntentFact[] = []
   const dispatchKinds = new Set<string>(QUEUE_DISPATCH_ACTION_KINDS)
+  const byId = new Map(intents.map((r) => [r.id, r]))
+  const runById = new Map<string, QueueRunFact>(input.runs.map((r) => [r.sessionId, r]))
+  const inFlight = new Set(input.inFlight)
+  const intentStillDriving = (intentId: string, filtered: readonly QueueAction[]): boolean => {
+    if (inFlight.has(intentId)) return true
+    if (input.relayInFlight.includes(intentId)) return true
+    if (input.specInFlight.includes(intentId)) return true
+    const row = byId.get(intentId)
+    if (!row) return false
+    const liveWork = row.lastWorkSessionId ? runById.get(row.lastWorkSessionId) : undefined
+    if (liveWork?.alive) return true
+    const aliveSpec = (sid: string | null): boolean =>
+      sid !== null && input.specRuns.some((s) => s.sessionId === sid && s.alive)
+    if (aliveSpec(row.specSessionId) || aliveSpec(row.specReviewSessionId)) return true
+    const aliveRelay = (sid: string | null): boolean =>
+      sid !== null && input.relayRuns.some((s) => s.sessionId === sid && s.alive)
+    if (aliveRelay(row.reviewSessionId) || aliveRelay(row.fixSessionId)) return true
+    return filtered.some(
+      (a) => 'intentId' in a && a.intentId === intentId && dispatchKinds.has(a.kind),
+    )
+  }
+
+  const alignDecisionsWithFilteredActions = (
+    decisions: QueueDecision[],
+    filtered: readonly QueueAction[],
+  ): QueueDecision[] => {
+    if (input.autonomousDispatch !== false) return decisions
+    return decisions.map((d) => {
+      const kind = DECISION_TO_ACTION_KIND[d.action]
+      if (!kind) return d
+      if (filteredHasDispatchAction(d.intentId, kind, filtered)) return d
+      if (d.action === 'attach' && inFlight.has(d.intentId)) {
+        return { ...d, action: 'wait', reason: 'running', detail: '内核 run 进行中' }
+      }
+      return {
+        ...d,
+        action: 'wait',
+        reason: 'awaiting_scheduling_dispatch',
+        detail: AWAITING_SCHEDULING_DISPATCH_DETAIL,
+      }
+    })
+  }
+
   const finish = (
     state: QueueProjectedState,
     actions: QueueAction[],
@@ -207,15 +275,31 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
             return a.kind === 'merge_prs' && input.kernelAutoMerge === true
           })
         : actions
+    const aligned = alignDecisionsWithFilteredActions(decisions, filtered)
+    let outState = state
+    let outCurrent = current
+    if (
+      input.autonomousDispatch === false &&
+      outState === 'developing' &&
+      outCurrent.intentId !== null &&
+      !intentStillDriving(outCurrent.intentId, filtered)
+    ) {
+      outState = 'running'
+      outCurrent = {
+        intentId: null,
+        sessionId: null,
+        awaitingPermission: outCurrent.awaitingPermission,
+      }
+    }
     return {
       tickId,
-      state,
+      state: outState,
       actions: filtered,
-      decisions,
+      decisions: aligned,
       nextWakeupAt: wakeups.length > 0 ? Math.min(...wakeups) : now + QUEUE_TICK_MS,
-      currentIntentId: current.intentId,
-      currentSessionId: current.sessionId,
-      awaitingPermission: current.awaitingPermission,
+      currentIntentId: outCurrent.intentId,
+      currentSessionId: outCurrent.sessionId,
+      awaitingPermission: outCurrent.awaitingPermission,
     }
   }
   const idle = { intentId: null, sessionId: null, awaitingPermission: false }
@@ -246,10 +330,7 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
     )
   }
 
-  const byId = new Map(intents.map((r) => [r.id, r]))
-  const runById = new Map<string, QueueRunFact>(input.runs.map((r) => [r.sessionId, r]))
   const metaOf = (id: string): QueueIntentMeta => meta[id] ?? emptyQueueIntentMeta(id)
-  const inFlight = new Set(input.inFlight)
   const forceSkipped = new Set(control.forceSkipped)
 
   const actions: QueueAction[] = []

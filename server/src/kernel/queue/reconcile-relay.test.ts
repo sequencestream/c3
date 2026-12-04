@@ -629,6 +629,40 @@ describe('the relay obeys the same gates development does', () => {
   })
 })
 
+describe('hygiene decision alignment — directed merge', () => {
+  function devCandidate(id: string): QueueIntentFact {
+    return {
+      ...relayIntent({ id }),
+      status: 'todo',
+      prStatus: null,
+      hasActivePr: false,
+      reviewStatus: null,
+      reviewSessionId: null,
+      lastWorkSessionId: null,
+    }
+  }
+
+  it('keeps merge_prs for the merge target but not dispatch verbs for another ready intent', () => {
+    const out = reconcileQueue(
+      input({
+        autonomousDispatch: false,
+        kernelAutoMerge: true,
+        intents: [
+          relayIntent({ id: 'm', reviewStatus: 'approved', mergeAuthorized: true }),
+          devCandidate('other'),
+        ],
+      }),
+    )
+    expect(mergeAction(out, 'm')).not.toBeNull()
+    expect(decisionFor(out, 'm')).toMatchObject({ action: 'merge_prs', reason: 'pr_merging' })
+    const other = decisionFor(out, 'other')
+    expect(other?.action).toBe('wait')
+    expect(other?.reason).not.toBe('selected')
+    expect(other?.reason).not.toBe('resumed')
+    expect(out.actions.some((a) => a.kind === 'launch' && a.intentId === 'other')).toBe(false)
+  })
+})
+
 // ---------------------------------------------------------------------------
 // Post-review auto-merge trigger
 // ---------------------------------------------------------------------------

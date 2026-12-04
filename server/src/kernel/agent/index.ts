@@ -762,7 +762,9 @@ export async function runClaude(opts: RunOptions): Promise<void> {
       // the save confirmation on the bound session); `signal` default-denies on
       // user stop. The save handler runs its own confirmation gate, so a vendor
       // allow-rule that skips `canUseTool` still raises a human prompt.
-      ...(inProcessMcpServers ? { mcpServers: inProcessMcpServers } : {}),
+      ...(inProcessMcpServers
+        ? { mcpServers: inProcessMcpServers, mcpServersDelivery: 'argv' as const }
+        : {}),
       permissionMode,
       // Required by the SDK to permit switching into 'bypassPermissions' at any
       // point (start or via setPermissionMode). c3 remains the permission UI.
@@ -833,7 +835,9 @@ export async function runClaude(opts: RunOptions): Promise<void> {
   })
 
   onStart?.({
-    setPermissionMode: (mode) => q.setPermissionMode(mode),
+    setPermissionMode: async (mode) => {
+      await q.setPermissionMode(mode)
+    },
     pushInput: (text) => {
       recentContext = `${recentContext}\n${text}`.slice(-4000)
       input.push(text)

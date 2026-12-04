@@ -226,6 +226,7 @@ import {
   getWorkflowStatus,
   markQueueDirty,
   isIntentDrivenByWorkflow,
+  isQualifiedQueueSessionStop,
   settleQueueForTests,
   dispatchQueueForTests,
   resetWorkflowForTests,
@@ -1003,7 +1004,12 @@ describe('automation controller — in-flight run ownership', () => {
   // window in which the queue, not the manual path, owns the session's cleanup.
   it('isIntentDrivenByWorkflow: true only while the kernel holds the run', async () => {
     const proj = '/test/disc'
-    const intent = makeIntent({ id: 'D', status: 'todo', branchName: 'intent/D' })
+    const intent = makeIntent({
+      id: 'D',
+      status: 'todo',
+      branchName: 'intent/D',
+      workspaceName: proj,
+    })
     vi.mocked(getGitBranchMode).mockReturnValue('worktree')
     vi.mocked(getDefaultMainBranch).mockReturnValue('main')
     vi.mocked(createWorktree).mockReturnValue({ worktreePath: '/tmp/wt-D', branchName: 'intent/D' })
@@ -1028,9 +1034,16 @@ describe('automation controller — in-flight run ownership', () => {
     await runQueueSchedulingDispatchPass(proj)
 
     expect(isIntentDrivenByWorkflow(proj, 'D')).toBe(true)
+    expect(isQualifiedQueueSessionStop(proj, 'D')).toBe(true)
     // …but any other intent, or a workspace with no controller, is "manual".
     expect(isIntentDrivenByWorkflow(proj, 'other')).toBe(false)
+    expect(isQualifiedQueueSessionStop(proj, 'other')).toBe(false)
     expect(isIntentDrivenByWorkflow('/no/controller', 'D')).toBe(false)
+    expect(isQualifiedQueueSessionStop('/no/controller', 'D')).toBe(false)
+
+    vi.mocked(getIntent).mockReturnValue({ ...intent, automate: false })
+    expect(isQualifiedQueueSessionStop(proj, 'D')).toBe(false)
+    vi.mocked(getIntent).mockReturnValue(intent)
 
     releaseTurn!()
     await flush(proj)

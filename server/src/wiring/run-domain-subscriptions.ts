@@ -101,6 +101,7 @@ import { clearVendorBlockForSession, noteVendorBlock } from '../features/intents
 import {
   isIntentDrivenByWorkflow,
   markQueueDirty,
+  notifySpecSessionSettled,
   notifyTurnSettled,
 } from '../features/intents/workflow.js'
 import { settleSpecContentWatch } from '../features/intents/spec-content-watch.js'
@@ -568,7 +569,7 @@ export function registerRunDomainSubscriptions(deps: DomainSubDeps): void {
     const outcome = settleSpecContentWatch(intentId)
     if (outcome !== 'promoted' && outcome !== 'reopened') return
     broadcastIntents(workspacePath)
-    void markQueueDirty(workspacePath)
+    notifySpecSessionSettled(workspacePath, intentId)
   })
 
   // ── run:settled (sessionKind=spec_review) — review-link safety-net sweep ─────

@@ -70,6 +70,9 @@ vi.mock('../features/intents/intent-link.js', () => ({
 }))
 vi.mock('../features/intents/workflow.js', () => ({
   notifyTurnSettled: vi.fn(),
+  notifySpecSessionSettled: vi.fn((workspacePath: string) => {
+    void workspacePath
+  }),
   isIntentDrivenByWorkflow: vi.fn(() => false),
   markQueueDirty: vi.fn(() => undefined),
 }))
@@ -1052,7 +1055,7 @@ describe('resident domain subscriptions — discussion + automation', () => {
     // (dirty mark) — the reviewer starts only on a later pass over `pending`.
     expect(watch.settleSpecContentWatch).toHaveBeenCalledWith('int-1')
     expect(mockBroadcastIntents).toHaveBeenCalledWith('/proj')
-    expect(workflow.markQueueDirty).toHaveBeenCalledWith('/proj')
+    expect(workflow.notifySpecSessionSettled).toHaveBeenCalledWith('/proj', 'int-1')
   })
 
   it('spec settle: an unchanged or unwatched run broadcasts nothing and wakes nothing', async () => {

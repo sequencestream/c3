@@ -101,6 +101,7 @@ import {
 } from './queue-outcome-actions.js'
 import {
   ensureQueueSchedulingLoop,
+  noteQualifiedQueueSessionStop,
   resetQueueSchedulingForTests,
   startQueueSchedulingLoop,
   stopQueueSchedulingLoop,
@@ -240,6 +241,15 @@ class QueueController {
 
   get inFlightIntentIds(): string[] {
     return [...this.inFlight.keys()]
+  }
+
+  /** Whether the kernel currently holds a queue-orchestrated run for this intent. */
+  orchestratesIntent(intentId: string): boolean {
+    return (
+      this.inFlight.has(intentId) ||
+      this.specInFlight.has(intentId) ||
+      this.relayInFlight.has(intentId)
+    )
   }
 
   get lastDecisions(): readonly QueueDecision[] {
@@ -893,6 +903,35 @@ export function isIntentDrivenByWorkflow(workspacePath: string, intentId: string
   return !!c && c.inFlightIntentIds.includes(intentId)
 }
 
+export function isIntentOrchestratedByQueue(workspacePath: string, intentId: string): boolean {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const c = controllers.get(root)
+  return !!c && c.orchestratesIntent(intentId)
+}
+
+/**
+ * Session stop that may pull the scheduling loop's next round earlier: same workspace,
+ * automate intent still tracked, and the settling run is queue-owned (not manual dev).
+ */
+export function isQualifiedQueueSessionStop(workspacePath: string, intentId: string): boolean {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const intent = getIntent(intentId)
+  if (!intent) return false
+  const intentRoot = queueWorkspaceRoot(intent.workspaceName) ?? intent.workspaceName
+  if (intentRoot !== root) return false
+  if (!intent.automate) return false
+  if (intent.status === 'done' || intent.status === 'cancelled' || intent.status === 'failed') {
+    return false
+  }
+  return isIntentOrchestratedByQueue(root, intentId)
+}
+
+function maybeNoteQualifiedQueueSessionStop(workspacePath: string, intentId: string): void {
+  if (isQualifiedQueueSessionStop(workspacePath, intentId)) {
+    noteQualifiedQueueSessionStop(workspacePath)
+  }
+}
+
 /**
  * Mark a workspace dirty. Events only ever say "look again" — they carry no
  * decision material, are never persisted and are never replayed, so losing one
@@ -914,9 +953,16 @@ export function notifyTurnSettled(
   workspacePath: string,
   _sessionId: string,
   _reason: RunEndReason,
-  _intentId: string,
+  intentId: string,
 ): Promise<void> | undefined {
+  maybeNoteQualifiedQueueSessionStop(workspacePath, intentId)
   return markQueueDirty(workspacePath)
+}
+
+/** Spec content settle path: same early-schedule gate as work-session {@link notifyTurnSettled}. */
+export function notifySpecSessionSettled(workspacePath: string, intentId: string): void {
+  maybeNoteQualifiedQueueSessionStop(workspacePath, intentId)
+  void markQueueDirty(workspacePath)
 }
 
 // ---------------------------------------------------------------------------

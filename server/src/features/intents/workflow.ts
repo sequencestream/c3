@@ -687,10 +687,10 @@ class QueueController {
   }
 
   /**
-   * The work behind one relay-family action. The merge is a relay phase in every
-   * scheduling sense — it occupies the intent, takes a concurrency slot and is
-   * tracked in the same in-flight map — but it runs no agent, so it dispatches to
-   * its own executor rather than to {@link runRelayPhase}.
+   * The work behind one relay-family action. The merge is tracked in the same
+   * in-flight map for anti-double-drive and occupies the intent, but it does not
+   * consume an RM-A12 session slot — it runs no agent and dispatches to its own
+   * executor rather than to {@link runRelayPhase}.
    */
   private relayWork(
     ctx: QueueActionContext,

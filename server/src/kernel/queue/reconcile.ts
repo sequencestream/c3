@@ -887,15 +887,25 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
   // ── Relay runs already in flight ──────────────────────────────────────────
   // A Review / Fix session the kernel started occupies its intent and one
   // concurrency slot exactly as a development run does, in BOTH git modes: it is
-  // unattended agent work in that intent's worktree, and letting it run "for
-  // free" is what would let a queue at its cap silently drive twice the agents.
+  // unattended agent work in that intent's worktree. A merge attempt in flight
+  // occupies its intent for anti-double-drive only — forge I/O is not an agent
+  // session and does not consume RM-A12 capacity.
   const relayInFlight = new Set(input.relayInFlight)
+  const mergeRelayInFlight = (intentId: string): boolean => {
+    const phase = metaOf(intentId).mergePhase
+    return phase === 'running' || phase === 'awaiting_sync'
+  }
   for (const intent of candidates) {
     if (!relayInFlight.has(intent.id) || busy.has(intent.id)) continue
     busy.add(intent.id)
-    occupied.add(intent.id)
+    if (!mergeRelayInFlight(intent.id)) occupied.add(intent.id)
     observed.add(intent.id)
-    pushDecision(intent, 'wait', 'running', 'PR 评审/修复接力 run 进行中')
+    pushDecision(
+      intent,
+      'wait',
+      'running',
+      mergeRelayInFlight(intent.id) ? 'PR 合并进行中' : 'PR 评审/修复接力 run 进行中',
+    )
     driving ??= intent
   }
 
@@ -911,15 +921,18 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
   const capReached = occupied.size >= effectiveCap
 
   // ── PR review / fix relay ─────────────────────────────────────────────────
-  // Every gate-clear relay candidate gets its sub-state decided here. Two of the
-  // outcomes cost nothing — parking an intent that burned its whole fix budget,
-  // and handing an approved PR back for merging — so they always run. Starting a
-  // Review or Fix SESSION does cost: it takes one automation-concurrency slot and,
+  // Every gate-clear relay candidate gets its sub-state decided here. Parking an
+  // intent that burned its whole fix budget costs nothing and always runs. Landing
+  // an approved PR via `merge_prs` also costs no session slot — merge is forge I/O,
+  // not an agent session — but at most ONE new merge is dispatched per pass. Starting
+  // a Review or Fix SESSION does cost: it takes one automation-concurrency slot and,
   // like development, at most ONE new relay session is started per pass, so a
   // workspace that just finished five PRs raises its parallelism one tick at a
   // time instead of fanning out five agents at once.
   const relayAlive = new Map(input.relayRuns.map((r) => [r.sessionId, r.alive]))
   let relayStarted: QueueIntentFact | null = null
+  let mergeStarted: QueueIntentFact | null =
+    candidates.find((i) => relayInFlight.has(i.id) && mergeRelayInFlight(i.id)) ?? null
   let relaySlots = Math.max(0, effectiveCap - occupied.size)
   for (const intent of eligible) {
     if (!relayCandidateIds.has(intent.id) || busy.has(intent.id)) continue
@@ -929,6 +942,25 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
       alive: (id: string | null) => !!id && relayAlive.get(id) === true,
       kernelAutoMerge: input.kernelAutoMerge !== false,
     })
+    if (verdict.action === 'merge_prs') {
+      if (mergeStarted !== null) {
+        relayVerdictOf.set(intent.id, {
+          action: 'wait',
+          reason: 'pr_review_waiting',
+          detail: '每轮最多发起一次合并,下一轮继续',
+          actions: [],
+          needsSlot: false,
+          sessionId: null,
+          wakeAt: null,
+        })
+        continue
+      }
+      relayVerdictOf.set(intent.id, verdict)
+      actions.push(...verdict.actions)
+      noteWake(verdict.wakeAt)
+      mergeStarted = intent
+      continue
+    }
     if (verdict.needsSlot && (relaySlots <= 0 || relayStarted !== null)) {
       relayVerdictOf.set(intent.id, {
         action: 'wait',
@@ -1130,16 +1162,16 @@ function evaluateRelayPhase(
     sessionId: intent.fixSessionId,
     wakeAt: null,
   })
-  // A merge takes a concurrency slot exactly as a Review / Fix session does. It
-  // runs no agent, but it DOES change the world outside c3 while holding the
-  // intent, and letting it run "for free" would be the one relay action a queue at
-  // its cap could still fan out.
+  // Merge does not consume an automation-concurrency slot (RM-A12): it is forge I/O,
+  // not an agent work session, and may run while another intent's review/fix session
+  // holds the cap. Serialisation across multiple merge-ready intents is enforced in
+  // the relay loop, not via the concurrency gate.
   const startMerge = (recover: boolean, detail: string): RelayVerdict => ({
     action: 'merge_prs',
     reason: 'pr_merging',
     detail,
     actions: [{ kind: 'merge_prs', intentId: intent.id, origin: QUEUE_RUN_ORIGIN, recover }],
-    needsSlot: true,
+    needsSlot: false,
     sessionId: intent.reviewSessionId,
     wakeAt: null,
   })

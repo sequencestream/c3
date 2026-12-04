@@ -8,8 +8,15 @@
  * 移动端退化为二级 drill-down 栈:列表 → 详情逐级滑入/返回。
  * 状态/连接由 App.vue 持有,经 props 注入,动作经 emit 上抛。prefill 经 defineExpose 转发到详情列。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useTypedI18n } from '@/i18n'
+import { useIsMobile } from '@/composables/useBreakpoint'
+import {
+  clampIntentListWidth,
+  resolveIntentListCollapsedWidth,
+  resolveIntentListDefaultWidth,
+  maxIntentListWidth,
+} from '@/lib/intent-list-resize'
 import MobileStack from '../../components/MobileStack/MobileStack.vue'
 import IntentMergedList from './components/IntentMergedList/IntentMergedList.vue'
 import IntentDetail from './components/IntentDetail/IntentDetail.vue'
@@ -198,6 +205,161 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useTypedI18n()
+const isMobile = useIsMobile()
+const listCollapsed = ref(false)
+function onListCollapsedChange(collapsed: boolean): void {
+  listCollapsed.value = collapsed
+}
+
+// ---- Desktop list column resize (session-only; refresh resets) ----
+const viewportWidth = ref(typeof window !== 'undefined' ? window.innerWidth : 1280)
+const layoutContainerWidth = ref(0)
+const listHostRef = ref<HTMLElement | null>(null)
+/** Non-null after the user drags; null means use the CSS default for this viewport. */
+const sessionListWidth = ref<number | null>(null)
+const dragListWidth = ref<number | null>(null)
+const splitterDragging = ref(false)
+
+const listDefaultWidth = computed(() => resolveIntentListDefaultWidth(viewportWidth.value))
+const listCollapsedWidth = computed(() => resolveIntentListCollapsedWidth(viewportWidth.value))
+
+const listResizeClamp = computed(() => ({
+  defaultW: listDefaultWidth.value,
+  containerWidth: layoutContainerWidth.value || viewportWidth.value,
+}))
+
+const expandedListWidth = computed(() => {
+  const raw = dragListWidth.value ?? sessionListWidth.value ?? listDefaultWidth.value
+  if (layoutContainerWidth.value <= 0) return raw
+  return clampIntentListWidth(raw, listResizeClamp.value)
+})
+
+const listPaneWidthPx = computed(() =>
+  listCollapsed.value ? listCollapsedWidth.value : expandedListWidth.value,
+)
+
+const listMaxWidth = computed(() => maxIntentListWidth(listResizeClamp.value))
+/** aria-valuemax must not fall below aria-valuemin when the container is narrower than W. */
+const listAriaMaxWidth = computed(() => Math.max(listDefaultWidth.value, listMaxWidth.value))
+
+/** Disable .req-list width transition only while dragging or after a custom session width. */
+const listWidthTransitionOff = computed(
+  () => splitterDragging.value || dragListWidth.value !== null || sessionListWidth.value !== null,
+)
+
+let dragPointerId: number | null = null
+let dragStartX = 0
+let dragStartWidth = 0
+
+function refreshViewportWidth(): void {
+  viewportWidth.value = window.innerWidth
+  if (sessionListWidth.value !== null && layoutContainerWidth.value > 0) {
+    sessionListWidth.value = clampIntentListWidth(sessionListWidth.value, listResizeClamp.value)
+  }
+}
+
+let layoutObserver: ResizeObserver | null = null
+
+function resolveLayoutContainer(start: HTMLElement | null): HTMLElement | null {
+  let container = start?.parentElement ?? null
+  while (container && getComputedStyle(container).display === 'contents') {
+    container = container.parentElement
+  }
+  return container
+}
+
+function bindLayoutObserver(): void {
+  layoutObserver?.disconnect()
+  layoutObserver = null
+  const container = resolveLayoutContainer(listHostRef.value)
+  if (!container) {
+    layoutContainerWidth.value = 0
+    return
+  }
+  const measure = (): void => {
+    layoutContainerWidth.value = container.getBoundingClientRect().width
+    if (sessionListWidth.value !== null) {
+      sessionListWidth.value = clampIntentListWidth(sessionListWidth.value, listResizeClamp.value)
+    }
+  }
+  measure()
+  layoutObserver = new ResizeObserver(measure)
+  layoutObserver.observe(container)
+}
+
+function onSplitterMove(event: PointerEvent): void {
+  if (event.pointerId !== dragPointerId) return
+  dragListWidth.value = clampIntentListWidth(
+    dragStartWidth + (event.clientX - dragStartX),
+    listResizeClamp.value,
+  )
+}
+
+function stopSplitterDrag(): void {
+  splitterDragging.value = false
+  dragPointerId = null
+  dragListWidth.value = null
+  window.removeEventListener('pointermove', onSplitterMove)
+  window.removeEventListener('pointerup', onSplitterDragEnd)
+  window.removeEventListener('pointercancel', onSplitterDragEnd)
+  window.removeEventListener('blur', stopSplitterDrag)
+}
+
+function onSplitterDragEnd(event: PointerEvent): void {
+  if (event.pointerId !== dragPointerId) return
+  sessionListWidth.value = dragListWidth.value
+  dragListWidth.value = null
+  stopSplitterDrag()
+}
+
+function onSplitterDown(event: PointerEvent): void {
+  if (listCollapsed.value || isMobile.value || event.button !== 0 || dragPointerId !== null) return
+  event.preventDefault()
+  dragPointerId = event.pointerId
+  dragStartX = event.clientX
+  dragStartWidth = expandedListWidth.value
+  dragListWidth.value = dragStartWidth
+  splitterDragging.value = true
+  window.addEventListener('pointermove', onSplitterMove)
+  window.addEventListener('pointerup', onSplitterDragEnd)
+  window.addEventListener('pointercancel', onSplitterDragEnd)
+  window.addEventListener('blur', stopSplitterDrag)
+}
+
+function onSplitterKey(event: KeyboardEvent): void {
+  if (listCollapsed.value || isMobile.value) return
+  let px = expandedListWidth.value
+  if (event.key === 'ArrowRight') px += 16
+  else if (event.key === 'ArrowLeft') px -= 16
+  else if (event.key === 'Home') px = listDefaultWidth.value
+  else if (event.key === 'End') px = listMaxWidth.value
+  else return
+  event.preventDefault()
+  sessionListWidth.value = clampIntentListWidth(px, listResizeClamp.value)
+}
+
+onMounted(() => {
+  window.addEventListener('resize', refreshViewportWidth)
+  bindLayoutObserver()
+})
+
+onUnmounted(() => {
+  window.removeEventListener('resize', refreshViewportWidth)
+  layoutObserver?.disconnect()
+  stopSplitterDrag()
+})
+
+watch([listHostRef, isMobile], () => {
+  if (!isMobile.value) bindLayoutObserver()
+})
+
+watch(listDefaultWidth, (next, prev) => {
+  if (prev === undefined || sessionListWidth.value === null) return
+  sessionListWidth.value = clampIntentListWidth(sessionListWidth.value, {
+    defaultW: next,
+    containerWidth: layoutContainerWidth.value || viewportWidth.value,
+  })
+})
 
 // ---- 选中意图(驱动右栏 IntentDetail) ----
 // 默认选中项必须对齐左侧列表「实际渲染顺序」的首条(IntentList 把未完成项置顶、终止态沉底),
@@ -420,26 +582,53 @@ defineExpose({
     @back="handleMobileBack"
   >
     <template #list>
-      <IntentMergedList
-        :project="project"
-        :intents="intents"
-        :automation="automation"
-        :sdd-enabled="sddEnabled"
-        :spec-review-required="specReviewRequired"
-        :workspace-main-branch="workspaceMainBranch"
-        :workspace-git-branch-mode="workspaceGitBranchMode"
-        :create-intent-pending="createIntentPending"
-        :selected-intent-id="selectedIntentId"
-        @filter="(status: IntentStatus | null) => emit('filter', status)"
-        @start-automation="emit('start-automation')"
-        @stop-automation="emit('stop-automation')"
-        @open-queue="emit('open-queue')"
-        @select-intent="handleSelectIntent"
-        @ordered-change="handleOrderedChange"
-        @set-automate="(id: string, automate: boolean) => emit('set-automate', id, automate)"
-        @action-target="(target: ActionTarget) => emit('action-target', target)"
-        @new-intent="emit('new-intent')"
-      />
+      <div
+        ref="listHostRef"
+        class="intents-list-host"
+        :class="{
+          'intents-list-host--resized': !isMobile,
+          'intents-list-host--width-driven': !isMobile && listWidthTransitionOff,
+        }"
+        :style="!isMobile ? { width: `${listPaneWidthPx}px` } : undefined"
+        data-testid="intents-list-host"
+      >
+        <IntentMergedList
+          :project="project"
+          :intents="intents"
+          :automation="automation"
+          :sdd-enabled="sddEnabled"
+          :spec-review-required="specReviewRequired"
+          :workspace-main-branch="workspaceMainBranch"
+          :workspace-git-branch-mode="workspaceGitBranchMode"
+          :create-intent-pending="createIntentPending"
+          :selected-intent-id="selectedIntentId"
+          @filter="(status: IntentStatus | null) => emit('filter', status)"
+          @start-automation="emit('start-automation')"
+          @stop-automation="emit('stop-automation')"
+          @open-queue="emit('open-queue')"
+          @select-intent="handleSelectIntent"
+          @ordered-change="handleOrderedChange"
+          @set-automate="(id: string, automate: boolean) => emit('set-automate', id, automate)"
+          @action-target="(target: ActionTarget) => emit('action-target', target)"
+          @new-intent="emit('new-intent')"
+          @collapsed-change="onListCollapsedChange"
+        />
+        <div
+          v-if="!isMobile && !listCollapsed"
+          class="intents-col-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          tabindex="0"
+          data-testid="intents-col-splitter"
+          :aria-label="t('intent.list.splitter.aria')"
+          :aria-valuenow="listPaneWidthPx"
+          :aria-valuemin="listDefaultWidth"
+          :aria-valuemax="listAriaMaxWidth"
+          :class="{ dragging: splitterDragging }"
+          @pointerdown="onSplitterDown"
+          @keydown="onSplitterKey"
+        ></div>
+      </div>
     </template>
 
     <template #right>
@@ -607,3 +796,59 @@ defineExpose({
     </template>
   </MobileStack>
 </template>
+
+<style scoped>
+/* Desktop: host sets column width; inner .req-list fills the host (see --resized). */
+.intents-list-host {
+  position: relative;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.intents-list-host--resized :deep(.req-list),
+.intents-list-host--resized :deep(.req-list.collapsed) {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.intents-list-host--resized.intents-list-host--width-driven :deep(.req-list),
+.intents-list-host--resized.intents-list-host--width-driven :deep(.req-list.collapsed) {
+  transition: none;
+}
+@media (max-width: 767px) {
+  .intents-list-host {
+    width: 100%;
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+  .intents-list-host :deep(.req-list),
+  .intents-list-host :deep(.req-list.collapsed) {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+  }
+}
+.intents-col-splitter {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 6px;
+  z-index: 2;
+  cursor: col-resize;
+  touch-action: none;
+  background: var(--c-border);
+  transition: background var(--dur-fast) var(--ease-standard);
+}
+.intents-col-splitter:hover,
+.intents-col-splitter.dragging,
+.intents-col-splitter:focus-visible {
+  background: var(--c-primary);
+  outline: none;
+}
+</style>

@@ -10,6 +10,15 @@ import type { SessionKind } from './session.js'
 import type { SkillRepoConfig } from './skill.js'
 import type { CodexPolicy, ModeToken, VendorId } from './vendor.js'
 
+/** Fixed minute options for the automation-queue scheduling round interval. */
+export const QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS = [1, 2, 5, 10, 30, 60] as const
+
+export type QueueSchedulerIntervalMinutes =
+  (typeof QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS)[number]
+
+/** Default scheduling round interval when unset or invalid (minutes). */
+export const DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES = 1
+
 /** A project directory the user manages in the c3 sidebar. */
 export interface WorkspaceInfo {
   /** Immutable, globally unique workspace identity (1–64 Unicode characters). */
@@ -272,6 +281,15 @@ export interface WorkspaceSetting {
    * reviews are out of scope. Absent / non-boolean ⇒ off (normalized on read).
    */
   queueAutoMergeEnabled?: boolean
+  /**
+   * Minutes to wait after each automation-queue scheduling Agent round ends before
+   * starting the next round, while the queue is still `running` and has tracked
+   * intents. First round after `start()` is always immediate (`delay` 0). Only
+   * {@link QUEUE_SCHEDULER_INTERVAL_MINUTES_OPTIONS} are valid; absent, non-finite,
+   * or out-of-list values normalize to {@link DEFAULT_QUEUE_SCHEDULER_INTERVAL_MINUTES}.
+   * Saved per workspace; a change does not reschedule an already-pending timer.
+   */
+  queueSchedulerIntervalMinutes?: QueueSchedulerIntervalMinutes
   /**
    * This workspace's **default-agent override** — the agent every entry inside the
    * workspace that needs an unspecified executor falls back to, instead of

@@ -410,7 +410,7 @@ function onKey(e: KeyboardEvent) {
           >
             <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true">
               <path
-                d="M12 5v14M12 19l-6-6M12 19l6-6"
+                d="M12 19v-14M12 5l-6 6M12 5l6 6"
                 stroke="currentColor"
                 stroke-width="2"
                 stroke-linecap="round"

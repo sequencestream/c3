@@ -4,7 +4,7 @@
  */
 import { z } from 'zod'
 import type { ZodRawShape } from 'zod'
-import { getQueueAutoMergeEnabled } from '../../kernel/config/index.js'
+import { getQueueAutoMergeEnabled, getQueueSchedulerRoundMs } from '../../kernel/config/index.js'
 import { appendQueueDecisions } from './queue-store.js'
 import { mergeAuthorized, mergeRecoveryPending } from './merge-authority.js'
 import { getQueueIntentMetaById } from './queue-store.js'
@@ -130,7 +130,7 @@ export function buildQueueSchedulerTools(scope: QueueSchedulerScope): QueueSched
 
   const completeRound: QueueSchedulerTool = {
     name: 'complete_scheduling_round',
-    description: 'Record whether to schedule another round after the 60s cooldown.',
+    description: 'Record whether to schedule another round after the configured cooldown.',
     inputSchema: {
       continueScheduling: z.boolean(),
       reason: z.string().min(1),
@@ -153,7 +153,7 @@ export function buildQueueSchedulerTools(scope: QueueSchedulerScope): QueueSched
           rejectReason: reason,
           attemptCount: 0,
           backoffCount: 0,
-          nextWakeupAt: continueScheduling ? now + 60_000 : null,
+          nextWakeupAt: continueScheduling ? now + getQueueSchedulerRoundMs(ws) : null,
         },
       ])
       recordRoundDecision(ws, { continueScheduling, reason, sessionId: scope.sessionId })

@@ -1390,7 +1390,10 @@
       "empty": "No intents yet. Chat with the assistant on the right and save them.",
       "emptyGuide": "Click + to add your first intent",
       "loadMore": "Load more ↓",
-      "allLoaded": "All loaded"
+      "allLoaded": "All loaded",
+      "splitter": {
+        "aria": "Resize the intent list"
+      }
     },
     "filter": {
       "all": {
@@ -3780,6 +3783,23 @@
         "hint": "Upper bound on how many intents the automation queue drives in development at the same time (worktree isolation only). Spec authoring and review stay serial and never count, and manual starts are not limited by this cap. Default 2; lower values clamp to 1. Lowering the cap never cancels running sessions — it only pauses new auto-dispatch until occupancy drops below it.",
         "field": {
           "label": "Concurrent dev intents"
+        }
+      },
+      "queueSchedulerInterval": {
+        "title": {
+          "label": "Intent queue scheduling interval"
+        },
+        "hint": "After each scheduling agent round ends while the queue is still running and has tracked intents, wait this long before the next round. The first round after you start the queue runs immediately. Default 1 minute. Changing this does not reschedule a countdown that is already in progress — the new value applies from the next wait after a round ends.",
+        "field": {
+          "label": "Scheduling interval"
+        },
+        "options": {
+          "1": "1 minute",
+          "2": "2 minutes",
+          "5": "5 minutes",
+          "10": "10 minutes",
+          "30": "30 minutes",
+          "60": "60 minutes"
         }
       },
       "queueAutoMerge": {

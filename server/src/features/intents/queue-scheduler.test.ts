@@ -14,8 +14,13 @@ vi.mock('./queue-store.js', () => ({
   getQueueIntentMetaById: vi.fn(() => ({})),
 }))
 
+const roundMsByWorkspace = new Map<string, number>()
+
 vi.mock('../../kernel/config/index.js', () => ({
   getQueueAutoMergeEnabled: vi.fn(() => false),
+  getQueueSchedulerRoundMs: vi.fn((workspacePath: string) => {
+    return roundMsByWorkspace.get(workspacePath) ?? 60_000
+  }),
 }))
 
 vi.mock('./workflow.js', () => ({
@@ -25,10 +30,13 @@ vi.mock('./workflow.js', () => ({
 }))
 
 const ws = '/proj/scheduler-test'
+const wsA = '/proj/scheduler-a'
+const wsB = '/proj/scheduler-b'
 
 describe('queue scheduler round', () => {
   beforeEach(async () => {
     vi.useFakeTimers()
+    roundMsByWorkspace.clear()
     const m = await import('./queue-scheduler.js')
     m.resetQueueSchedulingForTests()
   })
@@ -218,6 +226,83 @@ describe('queue scheduler round', () => {
     expect(runner).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(30_000)
     expect(runner).toHaveBeenCalledTimes(2)
+  })
+
+  it('runs the first round immediately for each workspace', async () => {
+    roundMsByWorkspace.set(wsA, 600_000)
+    roundMsByWorkspace.set(wsB, 60_000)
+    const { setSchedulingAgentRoundRunnerForTests, startQueueSchedulingLoop } =
+      await import('./queue-scheduler.js')
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(wsA)
+    startQueueSchedulingLoop(wsB)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits the configured interval before the next round (1 minute workspace)', async () => {
+    roundMsByWorkspace.set(wsB, 60_000)
+    const { setSchedulingAgentRoundRunnerForTests, startQueueSchedulingLoop } =
+      await import('./queue-scheduler.js')
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(wsB)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+    runner.mockClear()
+    await vi.advanceTimersByTimeAsync(59_000)
+    expect(runner).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(runner).toHaveBeenCalledTimes(1)
+  })
+
+  it('waits the configured interval before the next round (10 minute workspace)', async () => {
+    roundMsByWorkspace.set(wsA, 600_000)
+    const { setSchedulingAgentRoundRunnerForTests, startQueueSchedulingLoop } =
+      await import('./queue-scheduler.js')
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(wsA)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+    runner.mockClear()
+    await vi.advanceTimersByTimeAsync(599_000)
+    expect(runner).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(runner).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not reschedule an in-flight countdown when the interval changes', async () => {
+    roundMsByWorkspace.set(ws, 600_000)
+    const { setSchedulingAgentRoundRunnerForTests, startQueueSchedulingLoop } =
+      await import('./queue-scheduler.js')
+    const { getSchedulerNextRoundAt } = await import('./queue-scheduler-state.js')
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+    const firstDeadline = getSchedulerNextRoundAt(ws)
+    expect(firstDeadline).not.toBeNull()
+    await vi.advanceTimersByTimeAsync(120_000)
+    roundMsByWorkspace.set(ws, 300_000)
+    const stillFirstDeadline = getSchedulerNextRoundAt(ws)
+    expect(stillFirstDeadline).toBe(firstDeadline)
+    const remaining = (stillFirstDeadline ?? 0) - Date.now()
+    expect(remaining).toBeGreaterThanOrEqual(478_000)
+    await vi.advanceTimersByTimeAsync(remaining)
+    expect(runner).toHaveBeenCalledTimes(2)
+    runner.mockClear()
+    await vi.advanceTimersByTimeAsync(299_000)
+    expect(runner).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(runner).toHaveBeenCalledTimes(1)
+    const afterSecond = getSchedulerNextRoundAt(ws)
+    expect(afterSecond).not.toBeNull()
+    if (afterSecond !== null) {
+      expect(afterSecond - Date.now()).toBeGreaterThanOrEqual(299_000)
+    }
   })
 
   it('does not start a scheduling round when nothing is tracked', async () => {

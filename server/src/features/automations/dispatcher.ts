@@ -896,7 +896,7 @@ async function executeLlmPrompt(
         disallowedTools: [],
         permissionMode: claudeModeForAutomation(automation.mode),
         ...(claudePath ? { pathToClaudeCodeExecutable: claudePath } : {}),
-        ...(hasMcpServers ? { mcpServers } : {}),
+        ...(hasMcpServers ? { mcpServers, mcpServersDelivery: 'argv' as const } : {}),
         env: buildChildEnv(envOverrides),
         ...(model ? { model } : {}),
         abortController,

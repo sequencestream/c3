@@ -76,7 +76,7 @@ web/src/
 │   ├── CreateIntentOverlay/CreateIntentOverlay.vue # 创建意图进度遮罩(App 根级):带内容「增加意图」提交即全屏阻断(盖住新增弹窗、挡住重复提交),按有序步骤(下载关联分支/拉取关联分支/创建意图/打开意图会话)展示阶段进度及逐步骤 ✓/spinner/灰点标记 —— 协议无进度帧,阶段由控制层按固定节奏近似推进;无取消入口,创建结果、拒绝或安全超时由控制层关闭(判定在 lib/create-intent-view.ts);成功关遮罩时已请求落点意图会话页,会话未就绪时页内加载
 │   ├── ExitPlanModeDisplay/ExitPlanModeDisplay.vue # ExitPlanMode 计划独立渲染块:解析输入负载中的 plan markdown + 结构化元数据(标题/步骤索引),支持 tool-use/tool-result 双态
 │   ├── MarkdownText/MarkdownText.vue               # 单条文本消息渲染器:assistant 走 Markdown+DOMPurify 双防线、user/system 纯文本转义、Shiki 代码高亮(mermaid 块除外),language 为 mermaid 的围栏块渲染为 SVG 图表(失败保留原代码块),宽表格包局部横滚容器
-│   ├── MessageInput/MessageInput.vue               # 底部输入区:斜杠命令补全、textarea 自增长、图片附件(点击/粘贴/拖拽选图+缩略图预览+逐张删除+超阈压缩,随 submit/enqueue 以 PromptImage 上线)、动作按钮内嵌输入框(附件居内部左下、发送为内部右下向下箭头图标按钮)、待发队列管理,移动端软键盘/安全区避让
+│   ├── MessageInput/MessageInput.vue               # 底部输入区:斜杠命令补全、textarea 自增长、图片附件(点击/粘贴/拖拽选图+缩略图预览+逐张删除+超阈压缩,随 submit/enqueue 以 PromptImage 上线)、动作按钮内嵌输入框(附件居内部左下、发送为内部右下向上箭头图标按钮)、待发队列管理,移动端软键盘/安全区避让
 │   ├── MobileStack/MobileStack.vue                 # 移动端 drill-down 布局壳:桌面透传多栏,移动端按 pane key 栈式切换、顶部返回、滑入动画
 │   ├── PendingQueue/PendingQueue.vue               # 待发送队列显示区:展示运行中缓存的待发消息,支持修改和删除
 │   ├── PermissionPrompt/PermissionPrompt.vue       # 单条权限提示块:AskUserQuestion 逐题作答面板或其他工具 allow/deny 提示,展示 agent 共识意见

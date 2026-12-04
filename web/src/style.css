@@ -2096,7 +2096,7 @@ button.attach-btn:hover:not(:disabled) {
   position: relative;
   display: flex;
 }
-/* 发送按钮：内嵌圆角图标按钮（向下箭头） */
+/* 发送按钮：内嵌圆角图标按钮（向上箭头） */
 .send-btn {
   height: 36px;
   width: 36px;

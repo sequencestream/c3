@@ -212,7 +212,7 @@ describe('MessageInput.vue — 按钮内嵌布局(左下附件, 右下发送)', 
     expect(sendWrap.exists()).toBe(true)
     const send = sendWrap.find('.send-btn')
     expect(send.exists()).toBe(true)
-    // 改为向下箭头图标后按钮无文本，仅含 svg。
+    // 向上箭头图标按钮无文本，仅含 svg。
     expect(send.find('svg').exists()).toBe(true)
     expect(send.text()).toBe('')
     // 保留可访问名(title/aria-label)。

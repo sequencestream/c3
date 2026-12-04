@@ -1390,7 +1390,10 @@
       "empty": "No intents yet. Chat with the assistant on the right and save them.",
       "emptyGuide": "Click + to add your first intent",
       "loadMore": "Load more ↓",
-      "allLoaded": "All loaded"
+      "allLoaded": "All loaded",
+      "splitter": {
+        "aria": "Resize the intent list"
+      }
     },
     "filter": {
       "all": {

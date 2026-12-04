@@ -1390,7 +1390,10 @@
       "empty": "还没有意图。在右侧与助手对话并保存它们。",
       "emptyGuide": "点击 + 添加第一个意图",
       "loadMore": "加载更多 ↓",
-      "allLoaded": "已加载完"
+      "allLoaded": "已加载完",
+      "splitter": {
+        "aria": "拖动以调整意图列表宽度"
+      }
     },
     "filter": {
       "all": {

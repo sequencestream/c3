@@ -220,6 +220,26 @@ describe('escalateKill (guaranteed child teardown)', () => {
     expect(result.method).toBe('already-exited')
   })
 
+  it('still escalates to SIGKILL when SIGTERM is ignored (npm may forward it twice)', async () => {
+    const kills: Array<{ pid: number; signal: NodeJS.Signals }> = []
+    let sigkillSent = false
+    const signals: CodexProcessSignals = {
+      kill: (pid, signal) => {
+        kills.push({ pid, signal })
+        if (signal === 'SIGKILL') sigkillSent = true
+      },
+      isAlive: () => !sigkillSent,
+      sleep: async () => {},
+    }
+    const result = await escalateKill(4325, { signals, graceMs: 300, pollMs: 100 })
+
+    expect(kills).toEqual([
+      { pid: 4325, signal: 'SIGTERM' },
+      { pid: 4325, signal: 'SIGKILL' },
+    ])
+    expect(result.method).toBe('sigkill')
+  })
+
   it('reports failure instead of claiming success when the signal is rejected', async () => {
     const signals: CodexProcessSignals = {
       kill: () => {

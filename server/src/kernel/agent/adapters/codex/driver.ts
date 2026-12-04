@@ -49,7 +49,7 @@ import {
   cleanupModelCatalogFile,
   type ModelCatalogFile,
 } from './model-catalog.js'
-import { resolve } from '../../process/launcher.js'
+import { compareVersions, probe, resolve } from '../../process/launcher.js'
 import { withLoopbackNoProxy } from '../../../infra/no-proxy.js'
 import {
   resolveGitCommonDir as resolveGitCommonDirDefault,
@@ -110,9 +110,23 @@ export interface CodexClient {
   resumeThread(id: string, options?: ThreadOptions): CodexThread
 }
 
+/**
+ * First Codex stable that honors `--trust` on `exec` in untrusted directories
+ * (0.169.0, #60041). Older binaries must not receive the flag.
+ */
+export const CODEX_TRUST_MIN_VERSION = '0.169.0'
+
+/** Whether the resolved host `codex` semver may receive `--trust` on exec. */
+export function codexCliSupportsTrust(cliVersion: string | undefined): boolean {
+  if (!cliVersion) return false
+  return compareVersions(cliVersion, CODEX_TRUST_MIN_VERSION) >= 0
+}
+
 /** Codex constructor options the driver threads through (a neutral subset). */
 export interface CodexFactoryOptions {
   codexPathOverride?: string
+  /** Semver of the host `codex` binary this run will execute (gates `--trust`). */
+  codexCliVersion?: string
   baseUrl?: string
   apiKey?: string
   env?: Record<string, string>
@@ -327,6 +341,16 @@ function normalizeCodexInput(input: CodexInput): { text: string; imagePaths: str
   return { text: texts.join('\n'), imagePaths }
 }
 
+/** Build the argv for one `codex exec` turn (exported for regression tests). */
+export function buildCodexExecArgv(
+  options: CodexFactoryOptions,
+  threadOptions: ThreadOptions | undefined,
+  threadId: string | null,
+  imagePaths: string[] = [],
+): string[] {
+  return codexExecArgs(options, threadOptions, threadId, imagePaths)
+}
+
 function codexExecArgs(
   options: CodexFactoryOptions,
   threadOptions: ThreadOptions | undefined,
@@ -345,6 +369,10 @@ function codexExecArgs(
   if (threadOptions?.sandboxMode) args.push('--sandbox', threadOptions.sandboxMode)
   if (threadOptions?.workingDirectory) args.push('--cd', threadOptions.workingDirectory)
   for (const dir of threadOptions?.additionalDirectories ?? []) args.push('--add-dir', dir)
+  // 0.169+ disables project `.codex` / project MCP in untrusted dirs unless trusted.
+  if (threadOptions?.workingDirectory && codexCliSupportsTrust(options.codexCliVersion)) {
+    args.push('--trust')
+  }
   if (threadOptions?.skipGitRepoCheck) args.push('--skip-git-repo-check')
   if (threadOptions?.modelReasoningEffort) {
     args.push(
@@ -1058,6 +1086,18 @@ export class CodexDriver implements AgentDriver {
     // When the binary is not on PATH, higher layers handle the absence before the
     // adapter is constructed — by this point it is always present.
     codexOptions.codexPathOverride = opts.sandboxWrapperPath ?? resolve('codex') ?? undefined
+    const codexProbe = probe('codex')
+    codexOptions.codexCliVersion = codexProbe.version
+    if (
+      codexProbe.present &&
+      !codexCliSupportsTrust(codexProbe.version) &&
+      !opts.sandboxWrapperPath
+    ) {
+      console.info(
+        `[c3] codex: host CLI ${codexProbe.version ?? '(unknown)'} is older than ` +
+          `${CODEX_TRUST_MIN_VERSION} — omitting --trust; project .codex settings may not apply.`,
+      )
+    }
     const codex = this.createCodex(codexOptions)
     // Codex's launch-time policy is its permission boundary. The neutral grid is
     // the SOURCE OF TRUTH; `vendorContext.codexPolicy` may only REFINE fields that

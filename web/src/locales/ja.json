@@ -4382,6 +4382,7 @@
       "attached_running": "実行中のセッションにアタッチ",
       "resumed": "既存セッションを再開",
       "running": "カーネルの run が進行中",
+      "awaiting_scheduling_dispatch": "ゲート通過済み — スケジューリング Agent のディスパッチ待ち",
       "queue_idle": "キュー停止中",
       "queue_paused": "キュー一時停止中",
       "snapshot_unavailable": "意図スナップショットを読めません。今回は何も起動しません",

@@ -42,7 +42,7 @@ Codex 没有流式推入，不能成为 agent-team lead。见 agent-session。
 
 ## 设置继承
 
-适配器继承用户 `~/.codex` 与项目 `.codex` 的 hook、允许/拒绝规则与 Skill。继承的允许规则可能自动放行浏览器从未见过的工具；未被预先决定的才到网关。c3 是权限网关，不是唯一权威，见 [ADR-0005](adr/0005-inherit-user-project-settings.md)。
+适配器继承用户 `~/.codex` 与项目 `.codex` 的 hook、允许/拒绝规则与 Skill。Codex 在未受信任目录会禁用项目级配置与项目 MCP，即使已声明 workspace 沙箱；c3 对受管 workspace/worktree 在 `codex exec` 上传 `--trust` 以恢复继承。该标志会把项目记入宿主 `CODEX_HOME` 的信任表（订阅登录使用宿主 codex 主目录时即用户 `~/.codex`），并附带 Codex 侧沙箱外 MCP 命令等扩展权限，持久化与权限含义由 Codex 定义。`--trust` 是否下发取决于**实际执行**的宿主 `codex`：非沙箱 run 以 c3 解析的 CLI 为准；沙箱（arapuca）run 以 arapuca 固定 PATH 上解析到的 `codex` 为准，可能与 c3 受管安装不一致。不支持该标志的 CLI 会省略它，项目 `.codex` 可能静默不生效，c3 记一条降级日志。继承的允许规则可能自动放行浏览器从未见过的工具；未被预先决定的才到网关。c3 是权限网关，不是唯一权威，见 [ADR-0005](adr/0005-inherit-user-project-settings.md)。
 
 ## 它如何读取 Skill
 

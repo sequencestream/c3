@@ -15,6 +15,8 @@ import type { CanonicalMessage, DriverStartOptions } from '../types.js'
 import type { RelayCandidate } from '../../../relay/contract.js'
 import {
   CodexDriver,
+  buildCodexExecArgv,
+  codexCliSupportsTrust,
   codexPolicyToGrid,
   convergeCodexPolicy,
   gateToCodexPolicy,
@@ -32,10 +34,40 @@ import { createCodexAdapter } from './index.js'
 // `codex` (the only DriverStartOptions binary knob — sandboxWrapperPath — would
 // intentionally drop images). Default returns the name so every other test's real
 // `resolve('codex')` is unchanged; fake-factory tests ignore codexPathOverride anyway.
-const launcherShim = vi.hoisted(() => ({ codexPath: '' as string }))
-vi.mock('../../process/launcher.js', () => ({
-  resolve: (name: string) => launcherShim.codexPath || name,
+const launcherShim = vi.hoisted(() => ({
+  codexPath: '' as string,
+  codexVersion: '0.173.0' as string,
 }))
+const arapucaCodexShim = vi.hoisted(() => ({
+  version: '0.173.0' as string | undefined,
+  path: '/usr/local/bin/codex' as string | null,
+}))
+vi.mock('../../../sandbox/SandboxLauncher.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../sandbox/SandboxLauncher.js')>()
+  return {
+    ...actual,
+    probeCodexCliOnArapucaPath: () => ({
+      path: arapucaCodexShim.path,
+      version: arapucaCodexShim.version,
+    }),
+  }
+})
+vi.mock('../../process/launcher.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../process/launcher.js')>()
+  return {
+    ...actual,
+    resolve: (name: string) => launcherShim.codexPath || name,
+    probe: () => ({
+      vendor: 'codex' as const,
+      binary: 'codex',
+      path: launcherShim.codexPath || 'codex',
+      source: 'managed' as const,
+      present: true,
+      version: launcherShim.codexVersion,
+      compatibleRange: '>=0.0.0 <999.0.0',
+    }),
+  }
+})
 
 /** An async generator over a fixed script of events. */
 async function* scriptEvents(events: ThreadEvent[]): AsyncGenerator<ThreadEvent> {
@@ -215,6 +247,38 @@ describe('CodexDriver', () => {
     expect(calls[0].options).not.toHaveProperty('webSearchEnabled')
   })
 
+  it('omits --trust when arapuca PATH codex is older than 0.169.0 (sandbox)', async () => {
+    const prevVersion = arapucaCodexShim.version
+    const prevManaged = launcherShim.codexVersion
+    arapucaCodexShim.version = '0.168.5'
+    launcherShim.codexVersion = '0.173.0'
+    const dir = mkdtempSync(join(tmpdir(), 'c3-codex-trust-old-'))
+    const fakeCodex = join(dir, 'codex')
+    const argsFile = join(dir, 'args.txt')
+    writeFileSync(
+      fakeCodex,
+      [
+        '#!/bin/sh',
+        `printf '%s\\n' "$@" > ${shQuote(argsFile)}`,
+        'cat >/dev/null',
+        'printf \'%s\\n\' \'{"type":"thread.started","thread_id":"t"}\'',
+        'printf \'%s\\n\' \'{"type":"turn.completed","usage":{"input_tokens":0,"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0}}\'',
+      ].join('\n'),
+    )
+    chmodSync(fakeCodex, 0o755)
+    try {
+      const driver = new CodexDriver()
+      const run = await driver.start(startOpts({ sandboxWrapperPath: fakeCodex, cwd: '/tmp/ws' }))
+      await collect(run.messages())
+      const argv = readFileSync(argsFile, 'utf-8').split('\n').filter(Boolean)
+      expect(argv).not.toContain('--trust')
+    } finally {
+      arapucaCodexShim.version = prevVersion
+      launcherShim.codexVersion = prevManaged
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('default CLI wrapper spawns codex exec and parses JSONL events', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'c3-codex-cli-'))
     const fakeCodex = join(dir, 'codex')
@@ -252,6 +316,7 @@ describe('CodexDriver', () => {
       expect(argv).toContain(
         'mcp_servers.c3.url="http://127.0.0.1:3000/internal/intent-mcp/v1?token=t"',
       )
+      expect(argv).toContain('--trust')
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -326,6 +391,47 @@ describe('CodexDriver', () => {
     await collect(run.messages())
     // Sandbox exception: the input stays a plain prompt string, no image items.
     expect(capturedInput).toBe('do the thing')
+  })
+})
+
+describe('buildCodexExecArgv / codexCliSupportsTrust (0.169+ --trust gate)', () => {
+  const cwd = '/home/user/project'
+  const threadOpts: ThreadOptions = {
+    workingDirectory: cwd,
+    sandboxMode: 'workspace-write',
+    additionalDirectories: ['/extra'],
+    skipGitRepoCheck: true,
+  }
+
+  it.each([
+    ['0.169.0', true],
+    ['0.173.0', true],
+    ['0.168.9', false],
+    ['0.140.0', false],
+    [undefined, false],
+  ] as const)('codexCliSupportsTrust(%s) → %s', (version, expected) => {
+    expect(codexCliSupportsTrust(version)).toBe(expected)
+  })
+
+  it('includes --trust on exec when the CLI is new enough and cwd is set', () => {
+    const argv = buildCodexExecArgv({ codexCliVersion: '0.173.0' }, threadOpts, null)
+    expect(argv).toContain('--trust')
+  })
+
+  it('omits --trust when the CLI predates the flag', () => {
+    const argv = buildCodexExecArgv({ codexCliVersion: '0.167.0' }, threadOpts, null)
+    expect(argv).not.toContain('--trust')
+  })
+
+  it('resume still passes explicit sandbox, cwd, and add-dir (0.172 default-restore guard)', () => {
+    const argv = buildCodexExecArgv({ codexCliVersion: '0.173.0' }, threadOpts, 'thread_resume_1')
+    const sandboxIdx = argv.indexOf('--sandbox')
+    expect(argv[sandboxIdx + 1]).toBe('workspace-write')
+    expect(argv).toContain('--cd')
+    expect(argv).toContain(cwd)
+    expect(argv).toContain('--add-dir')
+    expect(argv).toContain('/extra')
+    expect(argv.slice(-2)).toEqual(['resume', 'thread_resume_1'])
   })
 })
 

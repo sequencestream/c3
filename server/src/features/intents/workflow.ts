@@ -407,6 +407,9 @@ class QueueController {
       kernelAutoMerge: false,
     })
 
+    this.lastTickId = tickId
+    this.decisions = output.decisions
+    this.nextWakeupAt = output.nextWakeupAt
     persistNewDecisions(this.workspacePath, output, now)
     this.execute(output.actions, now)
     this.project(output, control)
@@ -482,8 +485,12 @@ class QueueController {
       const detail = row?.detail?.trim() || row?.reason || 'merge_not_authorized'
       return { ok: false, detail, outcome: 'skipped' }
     }
+    this.lastTickId = tickId
+    this.decisions = output.decisions
+    this.nextWakeupAt = output.nextWakeupAt
     persistNewDecisions(this.workspacePath, output, now)
     this.execute([mergeAction], now)
+    this.project(output, control)
     const relay = this.relayInFlight.get(intentId)
     if (!relay) {
       return { ok: false, detail: 'merge_not_started', outcome: 'skipped' }

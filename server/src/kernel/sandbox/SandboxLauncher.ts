@@ -41,6 +41,7 @@
  * @module
  */
 
+import { spawnSync } from 'node:child_process'
 import {
   chmodSync,
   mkdtempSync,
@@ -60,6 +61,7 @@ import {
   relayCodexHome,
   getSandboxClaudeConfigDir,
 } from '../../kernel/config/workspace-path.js'
+import { parseVendorVersion } from '../agent/process/launcher.js'
 import { SandboxLaunchError } from './errors.js'
 import { readHostFacts, resolveSandboxAuthProfile } from './vendor-auth.js'
 import type { SandboxAuthProfile } from './vendor-auth.js'
@@ -171,8 +173,28 @@ export function binaryCandidates(
  */
 function findOnPath(bin: string): string | null {
   const pathEnv = process.env.PATH ?? ''
+  return findExecutableOnPathDirs(bin, pathEnv.split(delimiter))
+}
+
+/**
+ * PATH directories arapuca uses when resolving a bare vendor CLI name after `--`.
+ * Matches upstream arapuca 0.2.5+; not the host process PATH and not c3's managed
+ * vendor install layout.
+ */
+export const ARAPUCA_VENDOR_PATH_DIRS: readonly string[] = [
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+  '/usr/bin',
+  '/bin',
+  '/usr/local/sbin',
+  '/usr/sbin',
+  '/sbin',
+]
+
+/** Scan explicit directories for an executable `bin` (POSIX + Windows PATHEXT). */
+export function findExecutableOnPathDirs(bin: string, dirs: readonly string[]): string | null {
   const names = binaryCandidates(bin)
-  for (const dir of pathEnv.split(delimiter)) {
+  for (const dir of dirs) {
     if (!dir) continue
     for (const name of names) {
       const candidate = join(dir, name)
@@ -185,6 +207,20 @@ function findOnPath(bin: string): string | null {
     }
   }
   return null
+}
+
+/** Resolve the `codex` binary and semver that an arapuca wrapper would exec. */
+export function probeCodexCliOnArapucaPath(): {
+  path: string | null
+  version: string | undefined
+} {
+  const path = findExecutableOnPathDirs('codex', ARAPUCA_VENDOR_PATH_DIRS)
+  if (!path) return { path: null, version: undefined }
+  const r = spawnSync(path, ['--version'], { encoding: 'utf-8' })
+  if (r.error || r.status !== 0) return { path, version: undefined }
+  const raw = (r.stdout || r.stderr || '').trim()
+  const version = parseVendorVersion('codex', raw) ?? undefined
+  return { path, version }
 }
 
 /**

@@ -1,6 +1,11 @@
 // @vitest-environment happy-dom
 /* eslint-disable vue/one-component-per-file */
 
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const intentsVuePath = join(dirname(fileURLToPath(import.meta.url)), 'Intents.vue')
 import { mount } from '@vue/test-utils'
 import { defineComponent, nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -567,6 +572,7 @@ describe('Intents.vue — desktop list resize', () => {
   })
 
   afterEach(() => {
+    vi.restoreAllMocks()
     vi.unstubAllGlobals()
     host.remove()
     try {
@@ -749,5 +755,17 @@ describe('Intents.vue — mobile list host', () => {
     expect(listHost.attributes('style')).toBeUndefined()
     expect(listHost.classes()).not.toContain('intents-list-host--resized')
     wrapper.unmount()
+  })
+
+  it('keeps mobile inner .req-list flex-filled so .req-items can scroll (CSS contract)', () => {
+    // happy-dom cannot reproduce clientHeight/scrollHeight; guard the mobile fill rule in SFC styles.
+    const src = readFileSync(intentsVuePath, 'utf8')
+    const mobileBlock = src.match(
+      /@media \(max-width: 767px\) \{[\s\S]*\.intents-list-host :deep\(\.req-list\)[\s\S]*?\n\}/,
+    )
+    expect(mobileBlock).not.toBeNull()
+    expect(mobileBlock![0]).toMatch(/\.intents-list-host :deep\(\.req-list\)/)
+    expect(mobileBlock![0]).toMatch(/flex:\s*1/)
+    expect(mobileBlock![0]).toMatch(/min-height:\s*0/)
   })
 })

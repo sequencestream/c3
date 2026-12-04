@@ -242,6 +242,11 @@ const listMaxWidth = computed(() => maxIntentListWidth(listResizeClamp.value))
 /** aria-valuemax must not fall below aria-valuemin when the container is narrower than W. */
 const listAriaMaxWidth = computed(() => Math.max(listDefaultWidth.value, listMaxWidth.value))
 
+/** Disable .req-list width transition only while dragging or after a custom session width. */
+const listWidthTransitionOff = computed(
+  () => splitterDragging.value || dragListWidth.value !== null || sessionListWidth.value !== null,
+)
+
 let dragPointerId: number | null = null
 let dragStartX = 0
 let dragStartWidth = 0
@@ -580,7 +585,10 @@ defineExpose({
       <div
         ref="listHostRef"
         class="intents-list-host"
-        :class="{ 'intents-list-host--resized': !isMobile }"
+        :class="{
+          'intents-list-host--resized': !isMobile,
+          'intents-list-host--width-driven': !isMobile && listWidthTransitionOff,
+        }"
         :style="!isMobile ? { width: `${listPaneWidthPx}px` } : undefined"
         data-testid="intents-list-host"
       >
@@ -805,6 +813,9 @@ defineExpose({
   width: 100%;
   min-width: 0;
   min-height: 0;
+}
+.intents-list-host--resized.intents-list-host--width-driven :deep(.req-list),
+.intents-list-host--resized.intents-list-host--width-driven :deep(.req-list.collapsed) {
   transition: none;
 }
 @media (max-width: 767px) {
@@ -813,6 +824,13 @@ defineExpose({
     flex: 1;
     min-height: 0;
     overflow: hidden;
+  }
+  .intents-list-host :deep(.req-list),
+  .intents-list-host :deep(.req-list.collapsed) {
+    flex: 1;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
   }
 }
 .intents-col-splitter {

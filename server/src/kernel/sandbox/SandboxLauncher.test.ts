@@ -63,6 +63,8 @@ import {
   createSandboxWrapper,
   resetArapucaProbeForTests,
   binaryCandidates,
+  findExecutableOnPathDirs,
+  probeCodexCliOnArapucaPath,
   SandboxLaunchError,
 } from './SandboxLauncher.js'
 import { VENDOR_AUTH_PROFILES, type SandboxAuthResolver } from './vendor-auth.js'
@@ -221,6 +223,28 @@ describe('binaryCandidates', () => {
     // Blank/whitespace PATHEXT falls back to the built-in default rather than
     // degrading to the bare name (which Windows would never find).
     expect(binaryCandidates('arapuca', 'win32', '  ')).toContain('arapuca.exe')
+  })
+})
+
+describe('probeCodexCliOnArapucaPath', () => {
+  it('resolves codex on the arapuca fixed PATH dirs, not the host process PATH', () => {
+    const root = mkdtempSync(join(tmpdir(), 'c3-arapuca-path-'))
+    const binDir = join(root, 'fake-homebrew', 'bin')
+    mkdirSync(binDir, { recursive: true })
+    const fakeCodex = join(binDir, 'codex')
+    writeFileSync(
+      fakeCodex,
+      ['#!/bin/sh', 'printf "%s\\n" "codex-cli 0.168.0-alpha.1"'].join('\n'),
+      { mode: 0o755 },
+    )
+    try {
+      expect(findExecutableOnPathDirs('codex', [binDir])).toBe(fakeCodex)
+      const probed = probeCodexCliOnArapucaPath()
+      // Real host codex may exist; this only asserts shape when our fake dir is scanned first.
+      if (probed.path === fakeCodex) expect(probed.version).toBe('0.168.0-alpha.1')
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })
 

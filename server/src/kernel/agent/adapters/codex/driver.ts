@@ -50,6 +50,7 @@ import {
   type ModelCatalogFile,
 } from './model-catalog.js'
 import { compareVersions, probe, resolve } from '../../process/launcher.js'
+import { probeCodexCliOnArapucaPath } from '../../../sandbox/SandboxLauncher.js'
 import { withLoopbackNoProxy } from '../../../infra/no-proxy.js'
 import {
   resolveGitCommonDir as resolveGitCommonDirDefault,
@@ -1086,15 +1087,21 @@ export class CodexDriver implements AgentDriver {
     // When the binary is not on PATH, higher layers handle the absence before the
     // adapter is constructed — by this point it is always present.
     codexOptions.codexPathOverride = opts.sandboxWrapperPath ?? resolve('codex') ?? undefined
-    const codexProbe = probe('codex')
-    codexOptions.codexCliVersion = codexProbe.version
-    if (
-      codexProbe.present &&
-      !codexCliSupportsTrust(codexProbe.version) &&
-      !opts.sandboxWrapperPath
-    ) {
+    let codexHostPresent: boolean
+    if (opts.sandboxWrapperPath) {
+      // arapuca resolves a bare `codex` on its fixed PATH, not c3's managed install.
+      codexOptions.codexCliVersion = probeCodexCliOnArapucaPath().version
+      codexHostPresent = true
+    } else {
+      const codexProbe = probe('codex')
+      codexOptions.codexCliVersion = codexProbe.version
+      codexHostPresent = codexProbe.present
+    }
+    if (codexHostPresent && !codexCliSupportsTrust(codexOptions.codexCliVersion)) {
+      const versionLabel = codexOptions.codexCliVersion ?? '(unknown)'
+      const scope = opts.sandboxWrapperPath ? 'arapuca PATH codex' : 'host CLI'
       console.info(
-        `[c3] codex: host CLI ${codexProbe.version ?? '(unknown)'} is older than ` +
+        `[c3] codex: ${scope} ${versionLabel} is older than ` +
           `${CODEX_TRUST_MIN_VERSION} — omitting --trust; project .codex settings may not apply.`,
       )
     }

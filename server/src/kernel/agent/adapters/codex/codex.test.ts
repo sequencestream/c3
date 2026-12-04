@@ -38,6 +38,20 @@ const launcherShim = vi.hoisted(() => ({
   codexPath: '' as string,
   codexVersion: '0.173.0' as string,
 }))
+const arapucaCodexShim = vi.hoisted(() => ({
+  version: '0.173.0' as string | undefined,
+  path: '/usr/local/bin/codex' as string | null,
+}))
+vi.mock('../../../sandbox/SandboxLauncher.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../sandbox/SandboxLauncher.js')>()
+  return {
+    ...actual,
+    probeCodexCliOnArapucaPath: () => ({
+      path: arapucaCodexShim.path,
+      version: arapucaCodexShim.version,
+    }),
+  }
+})
 vi.mock('../../process/launcher.js', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../process/launcher.js')>()
   return {
@@ -233,9 +247,11 @@ describe('CodexDriver', () => {
     expect(calls[0].options).not.toHaveProperty('webSearchEnabled')
   })
 
-  it('omits --trust when the host codex is older than 0.169.0', async () => {
-    const prev = launcherShim.codexVersion
-    launcherShim.codexVersion = '0.168.5'
+  it('omits --trust when arapuca PATH codex is older than 0.169.0 (sandbox)', async () => {
+    const prevVersion = arapucaCodexShim.version
+    const prevManaged = launcherShim.codexVersion
+    arapucaCodexShim.version = '0.168.5'
+    launcherShim.codexVersion = '0.173.0'
     const dir = mkdtempSync(join(tmpdir(), 'c3-codex-trust-old-'))
     const fakeCodex = join(dir, 'codex')
     const argsFile = join(dir, 'args.txt')
@@ -257,7 +273,8 @@ describe('CodexDriver', () => {
       const argv = readFileSync(argsFile, 'utf-8').split('\n').filter(Boolean)
       expect(argv).not.toContain('--trust')
     } finally {
-      launcherShim.codexVersion = prev
+      arapucaCodexShim.version = prevVersion
+      launcherShim.codexVersion = prevManaged
       rmSync(dir, { recursive: true, force: true })
     }
   })

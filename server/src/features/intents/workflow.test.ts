@@ -227,7 +227,6 @@ import {
   markQueueDirty,
   isIntentDrivenByWorkflow,
   isQualifiedQueueSessionStop,
-  notifySpecSessionSettled,
   settleQueueForTests,
   dispatchQueueForTests,
   resetWorkflowForTests,

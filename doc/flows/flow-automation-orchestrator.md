@@ -4,7 +4,7 @@
 
 **领域。** intent-management · agent-session · permission-gateway · git。
 
-本流程是 [意图 → 开发](flow-intent-to-development.md) 的队列路径,复用同一套运行循环与闸门;规则见 [intent-management](../domains/core/intent-management.md)。它是 `RM-R9` 的显式 opt-in 例外,且仍受监督(`RM-A9`、`C-SEC-3`)。与 [自动化执行](flow-automation-execution.md) 无关。确定性对账 tick 只做事实投影与维护动作;派工与(可选的)意图 MR 合并由每轮独立的工具 Agent 调度会话经 MCP 提议、服务端闸门执行。队列仍在运行且有待跟踪意图时,从每轮结束起按工作区「意图队列调度间隔」等待再开下一轮(固定档位,缺省 1 分钟,首轮启动仍立即);工作区可单独开启「队列自动合并 MR」(默认关)。事件只标脏([ADR-0031](../architecture/adr/0031-deterministic-queue-reconcile-kernel.md))。
+本流程是 [意图 → 开发](flow-intent-to-development.md) 的队列路径,复用同一套运行循环与闸门;规则见 [intent-management](../domains/core/intent-management.md)。它是 `RM-R9` 的显式 opt-in 例外,且仍受监督(`RM-A9`、`C-SEC-3`)。与 [自动化执行](flow-automation-execution.md) 无关。确定性对账 tick 只做事实投影与维护动作;派工与(可选的)意图 MR 合并由每轮独立的工具 Agent 调度会话经 MCP 提议、服务端闸门执行。队列仍在运行且有待跟踪意图时,从每轮结束起按工作区「意图队列调度间隔」进入轮间等待(固定档位,缺省 1 分钟,首轮启动仍立即);同一次等待内首个合格的队列编排会话结束可在满 30 秒后提前唤醒一轮调度检查(与常规截止取较早者,详见意图管理域文档),工作区可单独开启「队列自动合并 MR」(默认关)。事件只标脏([ADR-0031](../architecture/adr/0031-deterministic-queue-reconcile-kernel.md))。
 
 ## 流程图
 

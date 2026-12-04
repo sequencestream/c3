@@ -1,6 +1,7 @@
 /**
  * Per-workspace scheduling loop: one tool-agent round, then a workspace-configured
- * cooldown before the next round while the queue is running and still has tracked intents.
+ * inter-round wait before the next round while the queue is running and still has tracked intents.
+ * The wait may end early after a qualified queue-orchestration session stop.
  */
 import { randomUUID } from 'node:crypto'
 import { buildQueueSchedulerTools, hasTrackedQueueIntents } from './queue-scheduler-tools.js'
@@ -21,6 +22,9 @@ import { runSchedulingAgentRound } from './queue-scheduler-session.js'
 /** Optional uniform round delay override — unit tests only; production uses per-workspace config. */
 let testRoundMsOverride: number | null = null
 
+/** Earliest next round after the first qualified session stop in a wait period (tests). */
+export let queueSchedulerEarlyAfterStopMs = 30_000
+
 export function setQueueSchedulerRoundMsForTests(ms: number): void {
   testRoundMsOverride = ms
 }
@@ -34,11 +38,23 @@ function roundDelayMs(workspacePath: string): number {
   return getQueueSchedulerRoundMs(workspacePath)
 }
 
+export function setQueueSchedulerEarlyAfterStopMsForTests(ms: number): void {
+  queueSchedulerEarlyAfterStopMs = ms
+}
+
+export function resetQueueSchedulerEarlyAfterStopMsForTests(): void {
+  queueSchedulerEarlyAfterStopMs = 30_000
+}
+
 type Clock = () => number
 
 class QueueSchedulingLoop {
   private timer: ReturnType<typeof setTimeout> | null = null
   private roundInFlight = false
+  /** Regular inter-round deadline for the current wait period. */
+  private regularAt: number | null = null
+  /** First qualified session stop in this wait period; drives early reschedule only. */
+  private firstStopAt: number | null = null
 
   constructor(
     readonly workspacePath: string,
@@ -53,6 +69,8 @@ class QueueSchedulingLoop {
   stop(): void {
     if (this.timer !== null) clearTimeout(this.timer)
     this.timer = null
+    this.regularAt = null
+    this.firstStopAt = null
     setSchedulerNextRoundAt(this.workspacePath, null)
     setSchedulingSessionId(this.workspacePath, null)
   }
@@ -66,16 +84,49 @@ class QueueSchedulingLoop {
     return this.roundInFlight || this.timer !== null
   }
 
+  /** During inter-round wait only: pull the next round earlier after a qualified session stop. */
+  noteQualifiedSessionStop(): void {
+    if (this.roundInFlight || this.timer === null || this.regularAt === null) return
+    if (this.firstStopAt === null) {
+      this.firstStopAt = this.clock()
+    }
+    const earlyAt = this.firstStopAt + queueSchedulerEarlyAfterStopMs
+    this.armTimerAt(Math.min(this.regularAt, earlyAt))
+  }
+
   private scheduleRound(delayMs: number): void {
+    this.firstStopAt = null
+    if (delayMs <= 0) {
+      this.regularAt = null
+      setSchedulerNextRoundAt(this.workspacePath, null)
+      if (this.timer !== null) clearTimeout(this.timer)
+      this.timer = setTimeout(() => void this.runRound(), 0)
+      this.timer.unref?.()
+      return
+    }
     const at = this.clock() + delayMs
-    setSchedulerNextRoundAt(this.workspacePath, delayMs > 0 ? at : null)
+    this.regularAt = at
+    this.armTimerAt(at)
+  }
+
+  private armTimerAt(at: number | null): void {
+    setSchedulerNextRoundAt(this.workspacePath, at)
     if (this.timer !== null) clearTimeout(this.timer)
+    if (at === null) {
+      this.timer = null
+      return
+    }
+    const delayMs = Math.max(0, at - this.clock())
     this.timer = setTimeout(() => void this.runRound(), delayMs)
     this.timer.unref?.()
   }
 
   private async runRound(): Promise<void> {
     if (this.roundInFlight) return
+    if (this.timer !== null) clearTimeout(this.timer)
+    this.timer = null
+    this.regularAt = null
+    this.firstStopAt = null
     let preflight: { running: boolean; tracked: boolean }
     try {
       preflight = {
@@ -191,10 +242,15 @@ export function stopQueueSchedulingLoop(workspaceRef: string): void {
   loops.delete(key)
 }
 
+export function noteQualifiedQueueSessionStop(workspaceRef: string): void {
+  loopFor(workspaceRef).noteQualifiedSessionStop()
+}
+
 export function resetQueueSchedulingForTests(): void {
   for (const loop of loops.values()) loop.stop()
   loops.clear()
   resetQueueSchedulerRoundMsForTests()
+  resetQueueSchedulerEarlyAfterStopMsForTests()
   resetSchedulingAgentRoundRunnerForTests()
   resetQueueSchedulerStateForTests()
 }

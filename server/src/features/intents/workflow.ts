@@ -101,6 +101,7 @@ import {
 } from './queue-outcome-actions.js'
 import {
   ensureQueueSchedulingLoop,
+  noteQualifiedQueueSessionStop,
   resetQueueSchedulingForTests,
   startQueueSchedulingLoop,
   stopQueueSchedulingLoop,
@@ -215,6 +216,11 @@ class QueueController {
    * must obey.
    */
   private readonly relayInFlight = new Map<string, Promise<void>>()
+  /**
+   * Spec-phase intents the queue launched and are still awaiting session settle.
+   * Distinct from {@link specInFlight}, which only covers the launch executor.
+   */
+  private readonly specAwaitingSettle = new Set<string>()
   /** sessionId → when this queue FIRST observed the run waiting on a human. */
   private readonly awaitingSince = new Map<string, number>()
   private decisions: QueueDecision[] = []
@@ -242,6 +248,23 @@ class QueueController {
     return [...this.inFlight.keys()]
   }
 
+  /** Whether the kernel currently holds a queue-orchestrated run for this intent. */
+  orchestratesIntent(intentId: string): boolean {
+    return (
+      this.inFlight.has(intentId) ||
+      this.specAwaitingSettle.has(intentId) ||
+      this.relayInFlight.has(intentId)
+    )
+  }
+
+  noteQueueSpecAwaitingSettle(intentId: string): void {
+    this.specAwaitingSettle.add(intentId)
+  }
+
+  clearQueueSpecAwaitingSettle(intentId: string): void {
+    this.specAwaitingSettle.delete(intentId)
+  }
+
   get lastDecisions(): readonly QueueDecision[] {
     return this.decisions
   }
@@ -261,6 +284,7 @@ class QueueController {
     this.inFlight.clear()
     this.specInFlight.clear()
     this.relayInFlight.clear()
+    this.specAwaitingSettle.clear()
     this.awaitingSince.clear()
     this.decisions = []
     this.nextWakeupAt = null
@@ -569,6 +593,7 @@ class QueueController {
       markCompleted: (intentId) => {
         this.status.completedIds.push(intentId)
       },
+      noteQueueSpecAwaitingSettle: (intentId) => this.noteQueueSpecAwaitingSettle(intentId),
     }
   }
 
@@ -893,6 +918,53 @@ export function isIntentDrivenByWorkflow(workspacePath: string, intentId: string
   return !!c && c.inFlightIntentIds.includes(intentId)
 }
 
+export function isIntentOrchestratedByQueue(workspacePath: string, intentId: string): boolean {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const c = controllers.get(root)
+  return !!c && c.orchestratesIntent(intentId)
+}
+
+/**
+ * Session stop that may pull the scheduling loop's next round earlier: same workspace,
+ * automate intent still tracked, and the settling run is queue-owned (not manual dev).
+ */
+export function isQualifiedQueueSessionStop(
+  workspacePath: string,
+  intentId: string,
+  sessionId?: string,
+): boolean {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  const intent = getIntent(intentId)
+  if (!intent) return false
+  const intentRoot = queueWorkspaceRoot(intent.workspaceName) ?? intent.workspaceName
+  if (intentRoot !== root) return false
+  if (!intent.automate) return false
+  if (intent.status === 'done' || intent.status === 'cancelled' || intent.status === 'failed') {
+    return false
+  }
+  if (isIntentOrchestratedByQueue(root, intentId)) return true
+  if (sessionId) {
+    const claim = getQueueIntentMetaById(intentId).reviewClaim
+    if (claim?.sessionId === sessionId) return true
+  }
+  return false
+}
+
+function clearQueueSpecAwaitingSettle(workspacePath: string, intentId: string): void {
+  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
+  controllers.get(root)?.clearQueueSpecAwaitingSettle(intentId)
+}
+
+function maybeNoteQualifiedQueueSessionStop(
+  workspacePath: string,
+  intentId: string,
+  sessionId?: string,
+): void {
+  if (isQualifiedQueueSessionStop(workspacePath, intentId, sessionId)) {
+    noteQualifiedQueueSessionStop(workspacePath)
+  }
+}
+
 /**
  * Mark a workspace dirty. Events only ever say "look again" — they carry no
  * decision material, are never persisted and are never replayed, so losing one
@@ -912,11 +984,26 @@ export function markQueueDirty(workspacePath: string): Promise<void> | undefined
  */
 export function notifyTurnSettled(
   workspacePath: string,
-  _sessionId: string,
+  sessionId: string,
   _reason: RunEndReason,
-  _intentId: string,
+  intentId: string,
 ): Promise<void> | undefined {
+  maybeNoteQualifiedQueueSessionStop(workspacePath, intentId, sessionId)
   return markQueueDirty(workspacePath)
+}
+
+/** Spec authoring session settle: early-schedule gate plus queue bookkeeping. */
+export function notifySpecSessionSettled(workspacePath: string, intentId: string): void {
+  maybeNoteQualifiedQueueSessionStop(workspacePath, intentId)
+  clearQueueSpecAwaitingSettle(workspacePath, intentId)
+  void markQueueDirty(workspacePath)
+}
+
+/** Spec-review session settle: same gate as {@link notifySpecSessionSettled}. */
+export function notifySpecReviewSessionSettled(workspacePath: string, intentId: string): void {
+  maybeNoteQualifiedQueueSessionStop(workspacePath, intentId)
+  clearQueueSpecAwaitingSettle(workspacePath, intentId)
+  void markQueueDirty(workspacePath)
 }
 
 // ---------------------------------------------------------------------------

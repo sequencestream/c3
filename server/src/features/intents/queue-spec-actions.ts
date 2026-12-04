@@ -106,6 +106,14 @@ export async function runSpecPhase(
         })
       : await launchSpecReviewSession(ctx.workspacePath, req.id, deps, undefined, QUEUE_ACTOR)
 
+  if (
+    result.success &&
+    ((action.kind === 'launch_spec' && (result.mode === 'fresh' || result.mode === 'resume')) ||
+      (action.kind === 'launch_spec_review' && result.mode === 'fresh'))
+  ) {
+    ctx.noteQueueSpecAwaitingSettle(req.id)
+  }
+
   if (!result.success) {
     // A refused launch is a failed attempt for THIS intent only: it backs off
     // and eventually parks, exactly like a failed dev turn, so a permanently

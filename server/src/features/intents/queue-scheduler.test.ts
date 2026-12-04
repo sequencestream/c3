@@ -121,6 +121,113 @@ describe('queue scheduler round', () => {
     await vi.advanceTimersByTimeAsync(0)
   })
 
+  it('schedules 30s after the first qualified stop when regular interval has more time left', async () => {
+    const {
+      setQueueSchedulerRoundMsForTests,
+      setQueueSchedulerEarlyAfterStopMsForTests,
+      setSchedulingAgentRoundRunnerForTests,
+      startQueueSchedulingLoop,
+      noteQualifiedQueueSessionStop,
+    } = await import('./queue-scheduler.js')
+    const { getSchedulerNextRoundAt } = await import('./queue-scheduler-state.js')
+    setQueueSchedulerRoundMsForTests(60_000)
+    setQueueSchedulerEarlyAfterStopMsForTests(30_000)
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(1)
+
+    const base = Date.now()
+    noteQualifiedQueueSessionStop(ws)
+    expect(getSchedulerNextRoundAt(ws)).toBe(base + 30_000)
+
+    await vi.advanceTimersByTimeAsync(29_000)
+    expect(runner).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(runner).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(runner).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignores a second qualified stop for the early anchor', async () => {
+    const {
+      setQueueSchedulerRoundMsForTests,
+      setSchedulingAgentRoundRunnerForTests,
+      startQueueSchedulingLoop,
+      noteQualifiedQueueSessionStop,
+    } = await import('./queue-scheduler.js')
+    const { getSchedulerNextRoundAt } = await import('./queue-scheduler-state.js')
+    setQueueSchedulerRoundMsForTests(60_000)
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+
+    const firstAt = Date.now()
+    noteQualifiedQueueSessionStop(ws)
+    expect(getSchedulerNextRoundAt(ws)).toBe(firstAt + 30_000)
+    await vi.advanceTimersByTimeAsync(20_000)
+    noteQualifiedQueueSessionStop(ws)
+    expect(getSchedulerNextRoundAt(ws)).toBe(firstAt + 30_000)
+  })
+
+  it('keeps the regular deadline when it is sooner than 30s after stop', async () => {
+    const {
+      setQueueSchedulerRoundMsForTests,
+      setSchedulingAgentRoundRunnerForTests,
+      startQueueSchedulingLoop,
+      noteQualifiedQueueSessionStop,
+    } = await import('./queue-scheduler.js')
+    setQueueSchedulerRoundMsForTests(60_000)
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    await vi.advanceTimersByTimeAsync(50_000)
+
+    noteQualifiedQueueSessionStop(ws)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(runner).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(runner).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not early-schedule without an active inter-round wait', async () => {
+    const { noteQualifiedQueueSessionStop } = await import('./queue-scheduler.js')
+    const { getSchedulerNextRoundAt } = await import('./queue-scheduler-state.js')
+    expect(getSchedulerNextRoundAt(ws)).toBeNull()
+    noteQualifiedQueueSessionStop(ws)
+    expect(getSchedulerNextRoundAt(ws)).toBeNull()
+  })
+
+  it('drops a stop anchor when the queue scheduling loop stops', async () => {
+    const {
+      setQueueSchedulerRoundMsForTests,
+      setSchedulingAgentRoundRunnerForTests,
+      startQueueSchedulingLoop,
+      stopQueueSchedulingLoop,
+      noteQualifiedQueueSessionStop,
+    } = await import('./queue-scheduler.js')
+    setQueueSchedulerRoundMsForTests(60_000)
+    const runner = vi.fn(async () => undefined)
+    setSchedulingAgentRoundRunnerForTests(runner)
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    noteQualifiedQueueSessionStop(ws)
+    stopQueueSchedulingLoop(ws)
+
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(runner).toHaveBeenCalledTimes(1)
+
+    startQueueSchedulingLoop(ws)
+    await vi.runOnlyPendingTimersAsync()
+    expect(runner).toHaveBeenCalledTimes(2)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(runner).toHaveBeenCalledTimes(2)
+  })
+
   it('runs the first round immediately for each workspace', async () => {
     roundMsByWorkspace.set(wsA, 600_000)
     roundMsByWorkspace.set(wsB, 60_000)

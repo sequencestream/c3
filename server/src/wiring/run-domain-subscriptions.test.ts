@@ -32,6 +32,7 @@ vi.mock('../state.js', () => ({
 vi.mock('../features/intents/store.js', () => ({
   getIntent: vi.fn(),
   getIntentBySpecSessionId: vi.fn(() => null),
+  getIntentBySpecReviewSessionId: vi.fn(() => null),
   getIntentSessionBySessionId: vi.fn(() => null),
   insertIntentSession: vi.fn(),
   rebindChatSession: vi.fn(),
@@ -70,8 +71,13 @@ vi.mock('../features/intents/intent-link.js', () => ({
 }))
 vi.mock('../features/intents/workflow.js', () => ({
   notifyTurnSettled: vi.fn(),
+  notifySpecSessionSettled: vi.fn((workspacePath: string) => {
+    void workspacePath
+  }),
+  notifySpecReviewSessionSettled: vi.fn((workspacePath: string) => {
+    void workspacePath
+  }),
   isIntentDrivenByWorkflow: vi.fn(() => false),
-  markQueueDirty: vi.fn(() => undefined),
 }))
 vi.mock('../features/intents/spec-content-watch.js', () => ({
   settleSpecContentWatch: vi.fn(() => 'unchanged'),
@@ -1052,11 +1058,12 @@ describe('resident domain subscriptions — discussion + automation', () => {
     // (dirty mark) — the reviewer starts only on a later pass over `pending`.
     expect(watch.settleSpecContentWatch).toHaveBeenCalledWith('int-1')
     expect(mockBroadcastIntents).toHaveBeenCalledWith('/proj')
-    expect(workflow.markQueueDirty).toHaveBeenCalledWith('/proj')
+    expect(workflow.notifySpecSessionSettled).toHaveBeenCalledWith('/proj', 'int-1')
   })
 
-  it('spec settle: an unchanged or unwatched run broadcasts nothing and wakes nothing', async () => {
+  it('spec settle: unchanged content still notifies the queue for early scheduling', async () => {
     const watch = await import('../features/intents/spec-content-watch.js')
+    const workflow = await import('../features/intents/workflow.js')
     vi.mocked(watch.settleSpecContentWatch).mockReturnValueOnce('unchanged')
     const store = await import('../features/intents/store.js')
     vi.mocked(store.getIntentBySpecSessionId).mockReturnValueOnce({ id: 'int-1' } as Intent)
@@ -1072,5 +1079,141 @@ describe('resident domain subscriptions — discussion + automation', () => {
 
     expect(watch.settleSpecContentWatch).toHaveBeenCalledWith('int-1')
     expect(mockBroadcastIntents).not.toHaveBeenCalled()
+    expect(workflow.notifySpecSessionSettled).toHaveBeenCalledWith('/proj', 'int-1')
+  })
+
+  it('spec_review settle: wakes the queue through notifySpecReviewSessionSettled', async () => {
+    const workflow = await import('../features/intents/workflow.js')
+    const store = await import('../features/intents/store.js')
+    vi.mocked(store.getIntentBySpecReviewSessionId).mockReturnValueOnce({ id: 'int-1' } as Intent)
+
+    install()
+    eb.publish('run:settled', {
+      sessionId: 'rev-1',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'spec_review',
+      runKind: 'interactive',
+    })
+
+    expect(workflow.notifySpecReviewSessionSettled).toHaveBeenCalledWith('/proj', 'int-1')
+  })
+
+  it('work settle: matches relay review and fix sessions to their intent', async () => {
+    const workflow = await import('../features/intents/workflow.js')
+    const store = await import('../features/intents/store.js')
+    vi.mocked(store.listIntents).mockReturnValueOnce([
+      {
+        id: 'int-relay',
+        lastWorkSessionId: 'dev-old',
+        reviewSessionId: 'pr-rev-1',
+        fixSessionId: 'pr-fix-1',
+      } as Intent,
+    ])
+
+    install()
+    eb.publish('run:settled', {
+      sessionId: 'pr-rev-1',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    expect(workflow.notifyTurnSettled).toHaveBeenCalledWith(
+      '/proj',
+      'pr-rev-1',
+      'complete',
+      'int-relay',
+    )
+
+    vi.mocked(workflow.notifyTurnSettled).mockClear()
+    vi.mocked(store.listIntents).mockReturnValueOnce([
+      {
+        id: 'int-relay',
+        lastWorkSessionId: 'dev-old',
+        reviewSessionId: 'pr-rev-1',
+        fixSessionId: 'pr-fix-1',
+      } as Intent,
+    ])
+    eb.publish('run:settled', {
+      sessionId: 'pr-fix-1',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    expect(workflow.notifyTurnSettled).toHaveBeenCalledWith(
+      '/proj',
+      'pr-fix-1',
+      'complete',
+      'int-relay',
+    )
+  })
+
+  it('work settle: manual relay review/fix skip runManualDevCleanup and settleFastTurn', async () => {
+    const { listIntents } = await import('../features/intents/store.js')
+    const { isIntentDrivenByWorkflow } = await import('../features/intents/workflow.js')
+    const { runManualDevCleanup } = await import('../features/intents/dev-cleanup.js')
+    const { settleFastTurn } = await import('../features/intents/fast-spec.js')
+    const { getSddEnabled } = await import('../kernel/config/index.js')
+
+    vi.mocked(getSddEnabled).mockReturnValue(true)
+    vi.mocked(isIntentDrivenByWorkflow).mockReturnValue(false)
+
+    const relayIntent = {
+      id: 'int-relay',
+      lastWorkSessionId: 'dev-old',
+      reviewSessionId: 'pr-rev-man',
+      fixSessionId: 'pr-fix-man',
+      effectiveSpecMode: 'fast',
+    } as Intent
+
+    install()
+    vi.mocked(listIntents).mockReturnValueOnce([relayIntent])
+    eb.publish('run:settled', {
+      sessionId: 'pr-rev-man',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    vi.mocked(listIntents).mockReturnValueOnce([relayIntent])
+    eb.publish('run:settled', {
+      sessionId: 'pr-fix-man',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(runManualDevCleanup).not.toHaveBeenCalled()
+    expect(settleFastTurn).not.toHaveBeenCalled()
+  })
+
+  it('work settle: queue relay review skips cleanup even when isIntentDrivenByWorkflow is false', async () => {
+    const { listIntents } = await import('../features/intents/store.js')
+    const { isIntentDrivenByWorkflow } = await import('../features/intents/workflow.js')
+    const { runManualDevCleanup } = await import('../features/intents/dev-cleanup.js')
+
+    vi.mocked(listIntents).mockReturnValueOnce([
+      {
+        id: 'int-queue-relay',
+        lastWorkSessionId: 'dev-queue',
+        reviewSessionId: 'pr-rev-q',
+      } as Intent,
+    ])
+    // relayInFlight is not inFlight — the guard must be lastWorkSessionId, not this flag alone.
+    vi.mocked(isIntentDrivenByWorkflow).mockReturnValue(false)
+
+    install()
+    eb.publish('run:settled', {
+      sessionId: 'pr-rev-q',
+      workspacePath: '/proj',
+      reason: 'complete',
+      sessionKind: 'work',
+      runKind: 'interactive',
+    })
+    await new Promise((r) => setTimeout(r, 10))
+    expect(runManualDevCleanup).not.toHaveBeenCalled()
   })
 })

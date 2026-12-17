@@ -40,7 +40,7 @@ external-mcp 是 c3 对**自己没有拉起的 agent** 开放的唯一入口：�
 
 - 无管理员关卡（[AUTH-R1](auth.md)）且对端为回环时，统一端点默认可全部已登记工作区与全部可授权工具，合成主体 `local`。已出示的凭据仍须校验通过。非回环无凭据一律拒绝。
 - 绑定非回环且未配置管理员时，整面拒绝并引导配置管理员或改回回环；回环请求同样不建会话。
-- 监听默认回环、显式开放才对外，属 [system-setting](../settings/system-setting.md)，本域不改。
+- 监听默认所有接口、可限定为回环，属 [system-setting](../settings/system-setting.md)，本域不改。
 
 ### 工具目录
 

@@ -67,11 +67,11 @@ irm https://raw.githubusercontent.com/sequencestream/c3/main/install.ps1 | iex
 
 Open <http://localhost:3000>.
 
-c3 listens on **127.0.0.1**. Pass `--host` to choose another interface. `c3 --port 3000` is shorthand for `c3 start --port 3000`. `--db` relocates the instance database (default `~/.c3/c3.db`) and the configuration stored with it.
+c3 listens on **all interfaces (`0.0.0.0`)**. Pass `--host 127.0.0.1` to keep it local. `c3 --port 3000` is shorthand for `c3 start --port 3000`. `--db` relocates the instance database (default `~/.c3/c3.db`) and the configuration stored with it.
 
 ```bash
 c3 --port 3000 --daemon            # background process, pid file, log file
-c3 --port 3000 --host 0.0.0.0      # accept connections beyond loopback
+c3 --port 3000 --host 127.0.0.1    # loopback only
 ```
 
 Archives are published on [GitHub Releases](https://github.com/sequencestream/c3/releases): `.tar.gz` for macOS and Linux, `.zip` for Windows. Verify the checksum, then extract.
@@ -166,7 +166,7 @@ c3 restart              # the service or the daemon loads the new binary
 
 ### OS service
 
-`c3 install` registers a per-user service, with no root step. The unit runs `c3 start` with the `--port`, `--host`, and `--db` you pass at install time. `--daemon` is the background process for when you skip the service manager.
+`c3 install` registers a per-user service, with no root step. The unit runs `c3 start` with the port, host, and database chosen at install time. `--daemon` is the background process for when you skip the service manager.
 
 | Platform | Registration                                                  |
 | -------- | ------------------------------------------------------------- |

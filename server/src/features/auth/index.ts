@@ -3,7 +3,7 @@
  *
  * This phase adds the MINIMAL `basic`-provider runtime the System-Settings auth
  * panel needs end-to-end — no session middleware / handshake enforcement yet
- * (still deferred per ADR-0023; the server stays loopback-only):
+ * (still deferred per ADR-0023):
  *
  * - `login` verifies credentials against ANY account in the persisted `basic`
  *   provider (multi-account; the admin is the config authority, not a login
@@ -132,8 +132,8 @@ export const setAdminPassword: Handler<'set_admin_password'> = (_ctx, conn, msg)
     }
     accounts[idx] = { username, passwordHash: hashPassword(msg.password) }
   } else {
-    // Adding a new account — no proof (localhost bootstrap-trust; the server is
-    // still loopback-only and request-level authz is deferred, ADR-0023).
+    // Adding a new account — no proof (localhost bootstrap-trust; request-level
+    // authz is deferred, ADR-0023).
     accounts.push({ username, passwordHash: hashPassword(msg.password) })
   }
 

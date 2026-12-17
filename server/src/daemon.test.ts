@@ -49,7 +49,7 @@ describe('buildStartArgs', () => {
     ])
   })
 
-  it('omits --host entirely when none was given, leaving the loopback default to the server', () => {
+  it('omits --host entirely when none was given, leaving the default to the server', () => {
     expect(buildStartArgs({ port: 3000, dev: false })).not.toContain('--host')
   })
 })
@@ -152,7 +152,7 @@ describe('daemon options sidecar', () => {
     expect(readDaemonOptions(p)).toEqual(opts)
   })
 
-  it('reads a pre-host sidecar as "no host" — restart then relaunches on loopback', () => {
+  it('reads a pre-host sidecar as "no host" — restart then relaunches on the default', () => {
     const p = join(dir, DAEMON_OPTIONS_NAME)
     writeFileSync(p, JSON.stringify({ port: 3000, dev: false }))
     const parsed = readDaemonOptions(p)

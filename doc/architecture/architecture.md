@@ -36,7 +36,7 @@ c3 是一个单一本地进程：浏览器经 `/ws` 连入，进程内经厂商�
 | Cursor | 每轮一个子进程 | 仅整轮     |
 
 - **web-console** — 人的视图：侧边栏、活动流、权限与模式。一条连接只保存当前在看哪个会话。见 [web-console](../domains/core/web-console.md)。
-- **本地进程** — 升级 `/ws`，单二进制交付中内嵌前端。运行活在进程级 session-runtime，不活在 socket 上（[ADR-0006](adr/0006-decouple-runs-from-connections.md)）。默认只监听本机回环；暴露到网络是显式选择。
+- **本地进程** — 升级 `/ws`，单二进制交付中内嵌前端。运行活在进程级 session-runtime，不活在 socket 上（[ADR-0006](adr/0006-decouple-runs-from-connections.md)）。默认监听所有接口；可显式限定为本机回环。
 - **agent-session** — 驱动适配器走完生命周期，把规范消息映到线协议，并暴露模式切换与中断。运行循环不接触厂商 SDK 类型。见 [agent-session](../domains/core/agent-session.md)。
 - **permission-gateway** — 把尚未被策略决定的敏感工具交给浏览器，阻塞直到人作答。见 [permission-gateway](../domains/core/permission-gateway.md)。
 - **session-registry** — 工作区与会话目录；转录以厂商原生存储为事实来源。见 [session-registry](../domains/core/session-registry.md)。

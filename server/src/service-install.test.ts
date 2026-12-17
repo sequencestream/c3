@@ -21,7 +21,7 @@ function inputs(platform: NodeJS.Platform): ServiceInstallInputs {
 }
 
 describe('planServiceInstall — platform dispatch', () => {
-  it('generates a per-user systemd unit running c3 start (no --daemon, loopback only)', () => {
+  it('generates a per-user systemd unit running c3 start (no --daemon)', () => {
     const plan = planServiceInstall(inputs('linux'))
     expect(plan.platform).toBe('linux')
     expect(plan.unitPath).toBe(`/home/alice/.config/systemd/user/${SYSTEMD_UNIT_NAME}`)
@@ -30,7 +30,7 @@ describe('planServiceInstall — platform dispatch', () => {
     expect(plan.unitContent).not.toContain('--daemon')
     // WorkingDirectory is home, not a workspace path.
     expect(plan.unitContent).toContain('WorkingDirectory=/home/alice')
-    // localhost-only is the server default; the unit injects no host/bind override.
+    // The unit injects no host/bind override; the server's own default applies.
     expect(plan.unitContent).not.toMatch(/--host|0\.0\.0\.0|--bind/)
     expect(plan.unitContent).toContain('WantedBy=default.target')
     expect(plan.registerCommands).toEqual([
@@ -49,7 +49,7 @@ describe('planServiceInstall — platform dispatch', () => {
     expect(exposed.unitContent).toContain('ExecStart=/opt/c3/c3 start --port 4321 --host 0.0.0.0')
 
     // Without the flag the unit stays silent about the interface, so the server's
-    // loopback default applies — an upgrade never silently keeps a wide bind.
+    // default applies.
     const defaulted = planServiceInstall(inputs('linux'))
     expect(defaulted.unitContent).not.toContain('--host')
   })

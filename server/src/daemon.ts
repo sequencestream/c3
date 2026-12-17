@@ -45,8 +45,8 @@ export interface DaemonStartOptions {
   /**
    * The interface to bind, when `--host` was given. Carried through so a
    * background/service launch listens exactly where the foreground one would —
-   * an omitted value means the server's own loopback default, never "whatever
-   * the OS picks".
+   * an omitted value means the server's own default, never "whatever the OS
+   * picks".
    */
   host?: string
   /** Absolute c3.db path when `--db` was given (so the child reads the SAME
@@ -166,7 +166,7 @@ export function readDaemonOptions(optionsPath: string): DaemonStartOptions | nul
   // relaunches on the default `~/.c3/c3.db`, the same instance it was running on.
   if (o.dbPath !== undefined && typeof o.dbPath !== 'string') return null
   // A sidecar written before `--host` existed simply has no host: restart then
-  // relaunches on the loopback default, which is the safe direction.
+  // relaunches on the server default.
   if (o.host !== undefined && typeof o.host !== 'string') return null
   return {
     port: o.port,

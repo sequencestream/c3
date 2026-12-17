@@ -21,12 +21,12 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (orig) => {
   return { ...actual, listSessions: listSessionsMock }
 })
 
-import { resetDbForTests } from './kernel/infra/db.js'
-import { resetStoreForTests, insertIntents, setSpecSessionId } from './features/intents/store.js'
-import { resetStoreForTests as resetSessionsStoreForTests } from './features/works/work-session-store.js'
-import { ClaudeSessionStore } from './kernel/agent/adapters/claude/session-store.js'
-import { SessionAccessor } from './kernel/agent/session/accessor.js'
-import { listSessionsVia } from './kernel/agent/session/list-sessions.js'
+import { resetDbForTests } from '../../kernel/infra/db.js'
+import { resetStoreForTests, insertIntents, setSpecSessionId } from '../intents/store.js'
+import { resetStoreForTests as resetSessionsStoreForTests } from '../works/work-session-store.js'
+import { ClaudeSessionStore } from '../../kernel/agent/adapters/claude/session-store.js'
+import { SessionAccessor } from '../../kernel/agent/session/accessor.js'
+import { listSessionsVia } from './list-sessions.js'
 
 const proj = '/abs/spec-hidden-proj'
 let dir: string

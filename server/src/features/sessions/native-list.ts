@@ -11,12 +11,12 @@
  *    the projection must not treat a read failure as "those sessions are gone";
  *  - the native id stays `vendorSessionId`, with the per-vendor sort key
  *    normalized to one `lastModified`.
+ *
+ * Lives in features with the projection store: the kernel SessionAccessor is
+ * consumed here (forward edge); the kernel must not import this module.
  */
-import type { SessionAccessor } from './accessor.js'
-// The projection store owns the contract type; the kernel only consumes its
-// shape. This is the same one-way features import the list path already carries.
-// eslint-disable-next-line no-restricted-imports
-import type { NativeListFn } from '../../../features/sessions/session-metadata-store.js'
+import type { SessionAccessor } from '../../kernel/agent/session/accessor.js'
+import type { NativeListFn } from './session-metadata-store.js'
 
 function num(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) ? v : undefined

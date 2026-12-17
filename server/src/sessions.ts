@@ -119,8 +119,8 @@ export async function listWorkspaceSessions(dir: string): Promise<SessionInfo[]>
       mode: getSessionMode(s.sessionId),
       isToolSession: tool,
       // This legacy path is claude-only by construction (it wraps the Claude SDK's
-      // `listSessions`); the cross-vendor path (`list-sessions.ts`) stamps vendor
-      // per source. Required on the wire either way (SessionInfo.vendor).
+      // `listSessions`); the cross-vendor path (features/sessions list composition)
+      // stamps vendor per source. Required on the wire either way (SessionInfo.vendor).
       vendor: 'claude' as const,
     }))
     .sort((a, b) => b.lastModified - a.lastModified)

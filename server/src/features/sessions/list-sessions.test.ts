@@ -22,22 +22,23 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (orig) => {
   return { ...actual, listSessions: listSessionsMock }
 })
 
-import { resetDbForTests } from './kernel/infra/db.js'
-import { insertIntents, resetStoreForTests, setSpecSessionId } from './features/intents/store.js'
-import { recordToolSession } from './features/intents/store.js'
+import { resetDbForTests } from '../../kernel/infra/db.js'
+import { insertIntents, resetStoreForTests, setSpecSessionId } from '../intents/store.js'
+import { recordToolSession } from '../intents/store.js'
 import {
   resetStoreForTests as resetSessionsStoreForTests,
   upsertBoundRow,
-} from './features/works/work-session-store.js'
-import { resetSettingsCacheForTests, saveSettings, loadSettings } from './kernel/config/index.js'
-import { listWorkspaceSessions } from './sessions.js'
-import { ClaudeSessionStore } from './kernel/agent/adapters/claude/session-store.js'
-import { SessionAccessor, type VendorSessionSource } from './kernel/agent/session/accessor.js'
+} from '../works/work-session-store.js'
 import {
-  listGlobalWorkspaceSessions,
-  listSessionsVia,
-} from './kernel/agent/session/list-sessions.js'
-import type { SessionStore, SessionSummary } from './kernel/agent/adapters/types.js'
+  resetSettingsCacheForTests,
+  saveSettings,
+  loadSettings,
+} from '../../kernel/config/index.js'
+import { listWorkspaceSessions } from '../../sessions.js'
+import { ClaudeSessionStore } from '../../kernel/agent/adapters/claude/session-store.js'
+import { SessionAccessor, type VendorSessionSource } from '../../kernel/agent/session/accessor.js'
+import { listGlobalWorkspaceSessions, listSessionsVia } from './list-sessions.js'
+import type { SessionStore, SessionSummary } from '../../kernel/agent/adapters/types.js'
 
 const proj = '/abs/list-proj'
 let dir: string

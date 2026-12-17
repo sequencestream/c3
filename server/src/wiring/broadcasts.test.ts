@@ -11,7 +11,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createBroadcasts } from './broadcasts.js'
 import { pathToName } from '../state.js'
-import { listSessionsVia } from '../kernel/agent/session/list-sessions.js'
+import { listSessionsVia } from '../features/sessions/list-sessions.js'
 import type { SessionAccessor } from '../kernel/agent/session/accessor.js'
 import type { Broadcaster } from '../transport/index.js'
 
@@ -21,7 +21,7 @@ vi.mock('../state.js', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../state.js')>()),
   pathToName: vi.fn(),
 }))
-vi.mock('../kernel/agent/session/list-sessions.js', () => ({
+vi.mock('../features/sessions/list-sessions.js', () => ({
   listSessionsVia: vi.fn(() => Promise.resolve([])),
 }))
 

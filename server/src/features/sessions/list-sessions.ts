@@ -29,29 +29,26 @@
  * **Lazy validation.** At the end of the handler, a fire-and-forget
  * `validateLazy` re-checks rows older than `LAZY_VALIDATE_MS` against
  * the native stores; the wire reply is not blocked (F-8).
+ *
+ * Lives in features with the projection store and intent filters: this module
+ * is the composition point for the daily list. Kernel SessionAccessor is
+ * consumed here (forward edge); the kernel must not import this module.
  */
 import type { SessionInfo, SessionKind, VendorId, ModeToken } from '@ccc/shared/protocol'
-import type { SessionAccessor } from './accessor.js'
-// ADR-0009 R1 exception: the daily `list_sessions` read path needs the
-// projection store (features/works) and the hidden-set filter
-// (features/intents). The boundary is justified because the read
-// path IS the composition point for the projection — it lives in the
-// kernel only because the WS handler routes through it.
-// eslint-disable-next-line no-restricted-imports
+import type { SessionAccessor } from '../../kernel/agent/session/accessor.js'
 import {
   isToolSessionRecorded,
   listToolSessionIds,
   listHiddenSessions,
   listSpecSessionIds,
-} from '../../../features/intents/store.js'
-import { getSessionAgentId, getShowToolSessions } from '../../config/index.js'
-import { getDefaultAgentId } from '../../agent-config/index.js'
-import { getSessionMode } from '../../../state.js'
-import { listWorkspaceSessions } from '../../../sessions.js'
-import { MODE_CATALOGS, isKnownToken } from '../adapters/index.js'
+} from '../intents/store.js'
+import { getSessionAgentId, getShowToolSessions } from '../../kernel/config/index.js'
+import { getDefaultAgentId } from '../../kernel/agent-config/index.js'
+import { getSessionMode } from '../../state.js'
+import { listWorkspaceSessions } from '../../sessions.js'
+import { MODE_CATALOGS, isKnownToken } from '../../kernel/agent/adapters/index.js'
 import { accessorNativeList } from './native-list.js'
-import { isPlaceholderTitle } from './placeholder-titles.js'
-// eslint-disable-next-line no-restricted-imports
+import { isPlaceholderTitle } from '../../kernel/agent/session/placeholder-titles.js'
 import {
   listForWorkspace,
   rebuildOne,
@@ -59,7 +56,7 @@ import {
   upsertBoundRow,
   validateLazy,
   type SessionMetadataRow,
-} from '../../../features/sessions/session-metadata-store.js'
+} from './session-metadata-store.js'
 
 /** Rollback escape hatch — default ON. Set `C3_LIST_FROM_PROJECTION=0` to roll back. */
 const USE_PROJECTION = process.env.C3_LIST_FROM_PROJECTION !== '0'

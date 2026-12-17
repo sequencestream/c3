@@ -3,7 +3,7 @@ import { Command } from 'commander'
 import type { Command as CommanderCommand } from 'commander'
 import { findUnknownCommand } from './cli-args.js'
 import { resolve } from 'node:path'
-import { startServer } from './server.js'
+import { DEFAULT_HOST, startServer } from './server.js'
 import { setSettingsPath } from './kernel/config/index.js'
 import { getDb, setDbPath } from './kernel/infra/db.js'
 import {
@@ -13,6 +13,7 @@ import {
 import { versionString } from './version.js'
 import { startDaemon, type DaemonStartOptions } from './daemon.js'
 import { installService, UnsupportedPlatformError } from './service-install.js'
+import { createInstallPromptSession, promptInstallSettings } from './service-install-prompt.js'
 import { uninstallService } from './service-uninstall.js'
 import { runUpgrade, DEFAULT_REPO } from './upgrade.js'
 import { runRestart } from './restart.js'
@@ -27,9 +28,9 @@ program
 
 /** Options shared by `start` and `install` (the launch surface they both bake). */
 interface LaunchOpts {
-  port: string
+  port?: string
   dev: boolean
-  /** `--host <address>`; unset ⇒ the server's loopback default. */
+  /** `--host <address>`; unset ⇒ the server's all-interfaces default. */
   host?: string
   /** `--db <path>`; unset ⇒ `~/.c3/c3.db`. Relocates the whole c3 instance. */
   db?: string
@@ -48,7 +49,7 @@ function resolveLaunchOptions(opts: LaunchOpts): {
   dbPath?: string
   settingsPath?: string
 } {
-  const port = Number(opts.port)
+  const port = Number(opts.port ?? '3000')
   if (!Number.isFinite(port) || port <= 0) {
     console.error(`[c3] error: invalid port: ${opts.port}`)
     process.exit(1)
@@ -70,7 +71,7 @@ program
   .option('--port <number>', 'HTTP port', '3000')
   .option(
     '--host <address>',
-    'interface to bind (default 127.0.0.1 — loopback only). Use 0.0.0.0 / :: / a specific address to accept LAN or remote connections; external MCP access is API-key gated',
+    'interface to bind (default 0.0.0.0 — all interfaces). Use 127.0.0.1 / ::1 for loopback only; external MCP access is API-key gated',
   )
   .option('--dev', 'development mode (do not serve static frontend)', false)
   .option('--daemon', 'run in the background (detach from the terminal) and exit', false)
@@ -123,10 +124,13 @@ program
 program
   .command('install')
   .description('Install c3 as a per-user OS service (systemd / launchd / schtasks)')
-  .option('--port <number>', 'HTTP port baked into the service unit', '3000')
+  .option(
+    '--port <number>',
+    'HTTP port baked into the service unit (asks interactively when --host/--port are omitted)',
+  )
   .option(
     '--host <address>',
-    'interface baked into the service unit (default 127.0.0.1 — loopback only)',
+    'interface baked into the service unit (asks interactively when --host/--port are omitted)',
   )
   .option('--dev', 'development mode (do not serve static frontend)', false)
   .option(
@@ -137,15 +141,46 @@ program
     '--settings <path>',
     '[deprecated] legacy settings.json to import once, baked into the service unit',
   )
-  .action((opts: LaunchOpts) => {
-    const { port, dev, host, dbPath, settingsPath } = resolveLaunchOptions(opts)
+  .action(async (opts: LaunchOpts) => {
+    let host = opts.host?.trim() || undefined
+    let port = opts.port?.trim() || undefined
+    // Both flags supplied ⇒ non-interactive. Otherwise ask for Host then Port
+    // (showing the supplied flag or the default for Enter to accept) and require
+    // an explicit Y/y confirmation before installing.
+    if (!host || !port) {
+      const session = createInstallPromptSession()
+      try {
+        const settings = await promptInstallSettings({
+          host,
+          port,
+          defaultHost: DEFAULT_HOST,
+          defaultPort: '3000',
+          io: session.io,
+        })
+        if (!settings) {
+          console.log('[c3] installation cancelled')
+          return
+        }
+        host = settings.host
+        port = String(settings.port)
+      } finally {
+        session.close()
+      }
+    }
+    const {
+      port: portNumber,
+      dev,
+      host: resolvedHost,
+      dbPath,
+      settingsPath,
+    } = resolveLaunchOptions({ ...opts, host, port })
     try {
       const result = installService({
         platform: process.platform,
         execPath: process.execPath,
         scriptPath: process.argv[1],
         execArgv: process.execArgv,
-        start: { port, dev, host, dbPath, settingsPath },
+        start: { port: portNumber, dev, host: resolvedHost, dbPath, settingsPath },
       })
       if (result.kind === 'register-failed') {
         const { command, status, stderr } = result

@@ -96,8 +96,8 @@ export interface AuthSessionPolicy {
  */
 export interface AuthExposureConfig {
   /**
-   * Intended server bind address. Absent ⇒ `127.0.0.1` (the C-SEC-5 default).
-   * A non-loopback value (e.g. `0.0.0.0`) expresses network-exposure intent.
+   * Intended server bind address. Absent ⇒ the server's default bind address.
+   * A non-loopback value expresses network-exposure intent.
    */
   bindAddress?: string
 }
@@ -117,7 +117,7 @@ export interface AuthConfig {
   provider: AuthProvider
   /** Session-token policy (TTL + signing-key reference). */
   session: AuthSessionPolicy
-  /** Network-exposure / bind-address intent. Absent ⇒ loopback only. */
+  /** Network-exposure / bind-address intent. */
   exposure?: AuthExposureConfig
 }
 

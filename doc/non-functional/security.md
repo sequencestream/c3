@@ -5,12 +5,12 @@
 ## 威胁模型
 
 - **可信:** 运行 c3 的操作系统用户，以及其授权的浏览器会话（启用认证后即通过认证的会话）。
-- **不可信:** 未经授权的连接与输入。是否把 c3 暴露到网络由使用者决定；暴露到非回环地址时应启用认证。
+- **不可信:** 未经授权的连接与输入。c3 缺省监听所有接口；暴露到非回环地址时应启用认证，仅本机使用可把绑定地址限定为回环。
 - **不在范围内:** 防范恶意的本地用户；对厂商进程做沙箱隔离；保护项目目录的内容。
 
 ## 需求
 
-- **SEC-1**: 绑定地址由使用者显式决定，缺省回环；放开非回环时应启用认证（[AUTH-R6](../domains/core/auth.md)）。监听缺省见 [system-setting](../domains/settings/system-setting.md)「监听与续跑」；外部入口另有自己的凭据（SEC-14）。
+- **SEC-1**: 绑定地址缺省为所有接口，可显式限定为回环；非回环监听时应启用认证（[AUTH-R6](../domains/core/auth.md)）。监听缺省见 [system-setting](../domains/settings/system-setting.md)「监听与续跑」；外部入口另有自己的凭据（SEC-14）。
 - **SEC-2**: 只持久化被显式选择的结构化运行数据，落在本机实例库（[persistence](../shared/data-conventions/persistence.md)）；原始 prompt 与对话转录默认不落盘，工作区记忆见 [memory](../domains/core/memory.md)（[ADR-0045](../architecture/adr/0045-workspace-memory-as-allowed-local-persistence.md)），唯一转录例外是有界机器人 IM 上下文（[im-robot](../domains/core/im-robot.md)、[ADR-0048](../architecture/adr/0048-robot-im-context-as-bounded-local-persistence.md)）。
 - **SEC-3**: 会话继承宿主与项目的 hook 与允许/拒绝规则；未被它们预先决定的敏感工具流经权限网关（[C-SEC-1](../constitution.md)、[ADR-0005](../architecture/adr/0005-inherit-user-project-settings.md)、[permission-gateway](../domains/core/permission-gateway.md)）。
 - **SEC-4**: 敏感工具须有明确允许，或处于用户选择的、授权自动执行的权限模式（[C-SEC-2](../constitution.md)）；模式目录由 [agent-session](../domains/core/agent-session.md) 拥有。

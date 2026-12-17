@@ -213,23 +213,20 @@ export interface ServerOptions {
   port: number
   dev: boolean
   /**
-   * The interface to bind. Omitted ⇒ {@link DEFAULT_HOST} (loopback only).
+   * The interface to bind. Omitted ⇒ {@link DEFAULT_HOST} (all interfaces).
    *
-   * This used to be implicit: `serve()` without a hostname listens on EVERY
-   * interface, so a machine on the LAN could already reach c3 without anyone
-   * choosing that. Exposure is now an explicit decision — `0.0.0.0` / `::` / a
-   * specific interface address — which is what makes the API-key-guarded
-   * external MCP route safe to ship.
+   * `127.0.0.1` / `::1` restrict c3 to loopback; external access to the public
+   * MCP route is API-key gated.
    */
   host?: string
 }
 
 /**
- * The listen address when none is configured: loopback, so a fresh install and
- * an upgraded one are both reachable only from the machine itself. Opening c3 to
- * a network is a deliberate `--host` choice.
+ * The listen address when none is configured: all interfaces, so a peer on the
+ * network can reach a service started without `--host`. Pass `127.0.0.1` to keep
+ * an instance on the machine itself.
  */
-export const DEFAULT_HOST = '127.0.0.1'
+export const DEFAULT_HOST = '0.0.0.0'
 
 /** How often known-dead runs are reaped and activity leases are renewed or expired. */
 const ACTIVITY_RECONCILE_MS = 15_000
@@ -1051,10 +1048,9 @@ export async function startServer(opts: ServerOptions): Promise<void> {
   if (opts.dev) mountDevPlaceholder(app)
   else mountStaticAssets(app)
 
-  // Explicit bind address (never the implicit all-interfaces default). The log
-  // states the ACTUAL listen address so "why can't the other machine reach it"
-  // is answerable from the log alone — and it prints no URL that could carry a
-  // token.
+  // The log states the ACTUAL listen address so "why can't the other machine
+  // reach it" is answerable from the log alone — and it prints no URL that could
+  // carry a token.
   const host = opts.host?.trim() || DEFAULT_HOST
   const server = serve({ fetch: app.fetch, port: opts.port, hostname: host }, (info) => {
     console.log(`[c3] server listening on ${host}:${info.port}`)
@@ -1062,8 +1058,11 @@ export async function startServer(opts: ServerOptions): Promise<void> {
     // thing that tells an isolated launch apart from one running on the real
     // `~/.c3` at a glance. Path only.
     console.log(`[c3] database: ${dbPath()}`)
-    if (host === DEFAULT_HOST) console.log(`[c3] open http://localhost:${info.port}`)
-    else console.log(`[c3] reachable from other hosts — external access is API-key gated`)
+    if (isLoopbackAddress(host.replace(/^\[|]$/g, ''))) {
+      console.log(`[c3] open http://localhost:${info.port}`)
+    } else {
+      console.log(`[c3] reachable from other hosts — external access is API-key gated`)
+    }
     if (opts.dev) console.log(`[c3] dev mode — open Vite at http://localhost:5173`)
   })
   injectWebSocket(server)

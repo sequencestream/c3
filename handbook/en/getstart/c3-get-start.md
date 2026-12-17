@@ -106,19 +106,21 @@ c3 --port 3000
 
 Open http://localhost:3000 in your browser.
 
-c3 listens on `127.0.0.1` only unless you say otherwise. To accept LAN or remote connections, choose the interface explicitly:
+c3 listens on all interfaces (`0.0.0.0`) unless you say otherwise. To keep it local to this machine, restrict the bind address:
 
 ```bash
-c3 --port 3000 --host 0.0.0.0
+c3 --port 3000 --host 127.0.0.1
 ```
 
 | Scenario                   | Command                         |
 | -------------------------- | ------------------------------- |
 | Run in the background      | `c3 --port 3000 --daemon`       |
-| OS service (start at boot) | `c3 install --port 3000`        |
+| OS service (start at boot) | `c3 install`                    |
 | Show help                  | `c3 --help` / `c3 start --help` |
 
 `c3 --port 3000` is shorthand for `c3 start --port 3000`. Use `--db` to relocate the instance database (default `~/.c3/c3.db`), which relocates the whole instance's configuration with it.
+
+`c3 install` accepts `--host` / `--port`; when either is omitted it asks for Host then Port (defaults `0.0.0.0` / `3000`, editable), prints the chosen values, and installs only if you answer `Y` or `y`.
 
 ---
 

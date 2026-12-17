@@ -13,8 +13,8 @@ pnpm dev
 Vite listens on `:5173` and proxies `/ws` to the Hono server. Open
 `http://localhost:5173`.
 
-`pnpm start` binds loopback. Pass `--host` to expose the process; non-loopback
-bind should enable auth ([SEC-1](non-functional/security.md),
+`pnpm start` binds all interfaces by default. Pass `--host 127.0.0.1` to keep
+the process local; non-loopback bind should enable auth ([SEC-1](non-functional/security.md),
 [auth](domains/core/auth.md)).
 
 ## Tests

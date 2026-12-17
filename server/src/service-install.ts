@@ -1,8 +1,8 @@
 /**
  * `c3 install` — register c3 as a per-user, OS-managed background service.
  *
- * Per-user (never root/admin) by design: c3 is a single-user, localhost-only
- * tool, so each platform's user-scoped mechanism is used and the unit launches
+ * Per-user (never root/admin) by design: c3 is a single-user tool, so each
+ * platform's user-scoped mechanism is used and the unit launches
  * the SAME `c3 start` (no `--daemon` — the service manager owns the lifecycle,
  * the two do not stack):
  *

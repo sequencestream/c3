@@ -186,7 +186,7 @@ import { dbPath } from './kernel/infra/db.js'
 import { ClaudeSessionStore } from './kernel/agent/adapters/claude/session-store.js'
 import { DshSessionStore } from './kernel/agent/adapters/dsh/session-store.js'
 import { SessionAccessor, type VendorSessionSource } from './kernel/agent/session/accessor.js'
-import { accessorNativeList } from './kernel/agent/session/native-list.js'
+import { accessorNativeList } from './features/sessions/native-list.js'
 import { isPlaceholderTitle } from './kernel/agent/session/placeholder-titles.js'
 import {
   createBroadcasts,

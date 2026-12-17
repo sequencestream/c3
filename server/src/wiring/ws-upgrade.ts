@@ -24,10 +24,7 @@ import type { KernelContext } from '../kernel/types.js'
 import type { ActivityPush } from './activity-push.js'
 import { getActiveSessionId, pathToName } from '../state.js'
 import { listWorkspaceSessions } from '../sessions.js'
-import {
-  listGlobalWorkspaceSessions,
-  listSessionsVia,
-} from '../kernel/agent/session/list-sessions.js'
+import { listGlobalWorkspaceSessions, listSessionsVia } from '../features/sessions/list-sessions.js'
 import {
   paginateGlobalSessions,
   paginateSessions,

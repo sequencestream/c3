@@ -1210,7 +1210,8 @@ export async function rebuildOne(input: {
 
 // ---- Wire projection (read path) ----
 //
-// The wire mapping (row → SessionInfo) lives in `list-sessions.ts` next to
-// the filter parity work, NOT in this store. The store only deals with rows;
-// the wire layer adds the `mode` lookup from `state.ts`, the
-// `isToolSession`/`isHiddenSession` filters, and the additive `state` field.
+// The wire mapping (row → SessionInfo) lives in the sibling list-sessions
+// module next to the filter parity work, NOT in this store. The store only
+// deals with rows; the list composition adds the `mode` lookup from
+// `state.ts`, the `isToolSession`/`isHiddenSession` filters, and the
+// additive `state` field.

@@ -3,9 +3,9 @@
  * failure stays distinguishable from an empty vendor.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SessionAccessor } from './accessor.js'
+import { SessionAccessor } from '../../kernel/agent/session/accessor.js'
 import { accessorNativeList, lastModifiedOf } from './native-list.js'
-import type { SessionStore, SessionSummary } from '../adapters/types.js'
+import type { SessionStore, SessionSummary } from '../../kernel/agent/adapters/types.js'
 
 function fakeStore(summaries: SessionSummary[]): SessionStore {
   return { list: vi.fn(async () => summaries), read: vi.fn(async () => []) }

@@ -19,6 +19,7 @@ import { c3HomeDir, getVendorCliVersions } from '../../config/index.js'
 import { readJsonFile, withFileLock, writeAtomic } from '../../config/store.js'
 import { extractWithTar } from '../../infra/archive.js'
 import type { VendorCliDegradation } from '@ccc/shared/protocol'
+import { DSH_SUPPORTED_PACKAGE_VERSION } from '../adapters/dsh/capabilities.js'
 import type { VendorId } from '../adapters/types.js'
 
 export type VendorCliSource =
@@ -99,11 +100,10 @@ export const HOST_BINARIES: Partial<Record<VendorId, VendorBinarySpec>> = {
     binary: 'dsh',
     pathEnv: 'DSH_PATH',
     packageName: '@deepseek-ai/dsh',
-    preferredDistTag: '0.2.2-rc.1',
-    compatibleRange: '0.2.2-rc.1',
+    preferredDistTag: DSH_SUPPORTED_PACKAGE_VERSION,
+    compatibleRange: DSH_SUPPORTED_PACKAGE_VERSION,
     omitPeerDependencies: false,
-    installHint:
-      'Install DeepSeek Harness CLI `@deepseek-ai/dsh@0.2.2-rc.1` (npm i -g @deepseek-ai/dsh) or let c3 install it under ~/.c3/vendor/dsh. Requires Node.js >= 24.9.0. Override with $DSH_PATH.',
+    installHint: `Install DeepSeek Harness CLI with npm i -g @deepseek-ai/dsh@${DSH_SUPPORTED_PACKAGE_VERSION} or let c3 install it under ~/.c3/vendor/dsh. Requires Node.js >= 24.9.0. Override with $DSH_PATH.`,
   },
 }
 
@@ -338,8 +338,7 @@ export function parseVendorVersion(vendor: VendorId, output: string): string | n
     // ever gets displayed: nothing compares or range-checks it, because cursor is
     // not npm-managed.
     cursor: [/\b(\d{4}\.\d{2}\.\d{2}(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?)\b/],
-    // dsh prints a bare semver and the pinned package is itself a pre-release
-    // (`0.2.2-rc.1`). Keep the suffix; a name prefix is optional.
+    // dsh prints a bare semver. Keep the pre-release suffix.
     dsh: [
       /\bdsh\b[^\d]*v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/i,
       /^v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)\s*$/,
@@ -396,9 +395,9 @@ function stateEntry(vendor: VendorId, patch: Partial<VendorStateEntry>): VendorS
   return {
     vendor,
     source: 'missing',
-    compatibleRange: spec.compatibleRange ?? '',
     versionHistory: [],
     ...patch,
+    compatibleRange: spec.compatibleRange ?? '',
   }
 }
 
@@ -689,7 +688,7 @@ function isPreRelease(v: string): boolean {
   return m !== null
 }
 
-/** One concrete version (`0.2.2-rc.1` or `=1.2.3`), not a comparator span. */
+/** A single version with an optional equality prefix. */
 function exactRangeVersion(range: string): string | null {
   const clauses = range.trim().split(/\s+/).filter(Boolean)
   if (clauses.length !== 1) return null
@@ -699,7 +698,7 @@ function exactRangeVersion(range: string): string | null {
 
 /**
  * Select the download target. An exact compatible range is that version when
- * the packument publishes it, including a pre-release pin such as `0.2.2-rc.1`.
+ * the packument publishes it, including a pre-release pin.
  * Otherwise the newest compatible stable release along the dist-tag chain;
  * pre-releases stay off that chain so vendors with an open range do not track
  * them. Decoupled from the runtime effective version (`vendorCliVersions`):

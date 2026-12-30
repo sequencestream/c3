@@ -36,10 +36,10 @@ import { createCodexAdapter } from './index.js'
 // `resolve('codex')` is unchanged; fake-factory tests ignore codexPathOverride anyway.
 const launcherShim = vi.hoisted(() => ({
   codexPath: '' as string,
-  codexVersion: '0.173.0' as string,
+  codexVersion: '0.180.0' as string,
 }))
 const arapucaCodexShim = vi.hoisted(() => ({
-  version: '0.173.0' as string | undefined,
+  version: '0.180.0' as string | undefined,
   path: '/usr/local/bin/codex' as string | null,
 }))
 vi.mock('../../../sandbox/SandboxLauncher.js', async (importOriginal) => {
@@ -251,7 +251,7 @@ describe('CodexDriver', () => {
     const prevVersion = arapucaCodexShim.version
     const prevManaged = launcherShim.codexVersion
     arapucaCodexShim.version = '0.168.5'
-    launcherShim.codexVersion = '0.173.0'
+    launcherShim.codexVersion = '0.180.0'
     const dir = mkdtempSync(join(tmpdir(), 'c3-codex-trust-old-'))
     const fakeCodex = join(dir, 'codex')
     const argsFile = join(dir, 'args.txt')
@@ -405,7 +405,7 @@ describe('buildCodexExecArgv / codexCliSupportsTrust (0.169+ --trust gate)', () 
 
   it.each([
     ['0.169.0', true],
-    ['0.173.0', true],
+    ['0.180.0', true],
     ['0.168.9', false],
     ['0.140.0', false],
     [undefined, false],
@@ -414,7 +414,7 @@ describe('buildCodexExecArgv / codexCliSupportsTrust (0.169+ --trust gate)', () 
   })
 
   it('includes --trust on exec when the CLI is new enough and cwd is set', () => {
-    const argv = buildCodexExecArgv({ codexCliVersion: '0.173.0' }, threadOpts, null)
+    const argv = buildCodexExecArgv({ codexCliVersion: '0.180.0' }, threadOpts, null)
     expect(argv).toContain('--trust')
   })
 
@@ -423,8 +423,57 @@ describe('buildCodexExecArgv / codexCliSupportsTrust (0.169+ --trust gate)', () 
     expect(argv).not.toContain('--trust')
   })
 
+  it.each([null, 'thread_resume_1'])(
+    'keeps on-request review manual for workspace-write (resume %s)',
+    (id) => {
+      const argv = buildCodexExecArgv(
+        { codexCliVersion: '0.180.0' },
+        { ...threadOpts, approvalPolicy: 'on-request' },
+        id,
+      )
+      expect(argv).toContain('approval_policy="on-request"')
+      expect(argv[argv.indexOf('--approvals-reviewer') + 1]).toBe('user')
+    },
+  )
+
+  it('uses the native effort and search flags without changing the never policy', () => {
+    const argv = buildCodexExecArgv(
+      { codexCliVersion: '0.180.0' },
+      {
+        ...threadOpts,
+        approvalPolicy: 'never',
+        modelReasoningEffort: 'high',
+        webSearchMode: 'live',
+      },
+      null,
+    )
+    expect(argv).toContain('approval_policy="never"')
+    expect(argv).not.toContain('--approvals-reviewer')
+    expect(argv[argv.indexOf('--web-search') + 1]).toBe('live')
+    expect(argv[argv.indexOf('--effort') + 1]).toBe('high')
+    expect(argv).not.toContain('web_search="live"')
+  })
+
+  it.each(['0.173.0', undefined])('preserves config overrides for host version %s', (version) => {
+    const argv = buildCodexExecArgv(
+      { codexCliVersion: version },
+      {
+        ...threadOpts,
+        approvalPolicy: 'on-request',
+        modelReasoningEffort: 'high',
+        webSearchEnabled: false,
+      },
+      null,
+    )
+    expect(argv).toContain('web_search="disabled"')
+    expect(argv).toContain('model_reasoning_effort="high"')
+    expect(argv).not.toContain('--approvals-reviewer')
+    expect(argv).not.toContain('--web-search')
+    expect(argv).not.toContain('--effort')
+  })
+
   it('resume still passes explicit sandbox, cwd, and add-dir (0.172 default-restore guard)', () => {
-    const argv = buildCodexExecArgv({ codexCliVersion: '0.173.0' }, threadOpts, 'thread_resume_1')
+    const argv = buildCodexExecArgv({ codexCliVersion: '0.180.0' }, threadOpts, 'thread_resume_1')
     const sandboxIdx = argv.indexOf('--sandbox')
     expect(argv[sandboxIdx + 1]).toBe('workspace-write')
     expect(argv).toContain('--cd')
@@ -719,7 +768,7 @@ describe('CodexDriver intent-run code-execution + web-search shutdown', () => {
       const argv = readFileSync(argsFile, 'utf-8').split('\n').filter(Boolean)
       expect(argv).toContain('features.js_repl=false')
       expect(argv).toContain('tools.web_search=false')
-      expect(argv).toContain('web_search="disabled"')
+      expect(argv[argv.indexOf('--web-search') + 1]).toBe('disabled')
       expect(argv).not.toContain('web_search="live"')
       // The intent MCP server config is not lost to the shutdown merge.
       expect(argv).toContain(

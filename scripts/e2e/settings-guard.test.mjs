@@ -159,6 +159,39 @@ describe('isolated-server refuses to write the real ~/.c3', () => {
     }
   })
 
+  it('reopening a seeded database preserves the isolated settings and seed markers', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'c3-guard-restart-'))
+    try {
+      const target = seedConfig(join(dir, 'c3.db'))
+      const db = new DatabaseSync(target)
+      try {
+        db.exec("UPDATE schema_migrations SET applied_at=17 WHERE id='config.import_settings.v1'")
+        db.exec(
+          'CREATE TABLE IF NOT EXISTS system_configs (config_key TEXT PRIMARY KEY, config_value TEXT)',
+        )
+        db.exec('DELETE FROM system_configs')
+      } finally {
+        db.close()
+      }
+      expect(seedConfig(target)).toBe(target)
+      const again = new DatabaseSync(target, { readOnly: true })
+      try {
+        expect(
+          again
+            .prepare(
+              "SELECT applied_at FROM schema_migrations WHERE id='config.import_settings.v1'",
+            )
+            .get()?.applied_at,
+        ).toBe(17)
+        expect(again.prepare('SELECT count(*) AS n FROM system_configs').get()?.n).toBe(0)
+      } finally {
+        again.close()
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it('startIsolatedServer rejects `--state-dir ~/.c3` before booting anything', async () => {
     // The footgun this guards: the state dir IS the real config dir, so the
     // seeded db would land on top of the developer's own.

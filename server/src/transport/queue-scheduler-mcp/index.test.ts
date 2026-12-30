@@ -25,7 +25,20 @@ describe('isLoopback', () => {
 })
 
 describe('queue scheduler MCP HTTP route', () => {
-  const proj = '/abs/queue-scheduler-mcp-proj'
+  const scope = {
+    signal: new AbortController().signal,
+    submit: () => {},
+    history: [],
+    snapshot: {
+      tracked: true,
+      actions: [],
+      recoverMerge: false,
+      intervalSeconds: 60,
+      nextRetryInSeconds: null,
+      mergeIntentId: null,
+      blocked: [],
+    },
+  }
   let server: ServerType
   let port: number
   let schedulerMcp: ServedQueueSchedulerMcp
@@ -73,19 +86,15 @@ describe('queue scheduler MCP HTTP route', () => {
   })
 
   it('binds a c3 http descriptor with the scheduler tool allowlist', () => {
-    const binding = schedulerMcp.bind({
-      workspacePath: proj,
-      sessionId: 's1',
-      tickId: 't1',
-    })
+    const binding = schedulerMcp.bind(scope)
     try {
       expect(binding.servers.c3.type).toBe('http')
       expect(binding.servers.c3.url).toContain('token=')
       expect(binding.servers.c3.enabledTools).toEqual([
         'get_queue_state',
-        'run_dispatch_pass',
-        'merge_intent_prs',
-        'complete_scheduling_round',
+        'get_scheduling_history',
+        'submit_scheduling_plan',
+        'sleep_until_next_check',
       ])
     } finally {
       binding.dispose()
@@ -93,11 +102,7 @@ describe('queue scheduler MCP HTTP route', () => {
   })
 
   it('dispose evicts the token: the same URL 404s afterward', async () => {
-    const binding = schedulerMcp.bind({
-      workspacePath: proj,
-      sessionId: 's1',
-      tickId: 't1',
-    })
+    const binding = schedulerMcp.bind(scope)
     const token = tokenOf(binding.servers.c3.url)
     const live = await fetch(routeUrl(token), {
       method: 'POST',

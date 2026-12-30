@@ -131,8 +131,7 @@ ws.addEventListener('message', (evt) => {
     case 'workspaces': {
       if (workspaceName) break
       const name = PROJECT_DIR.split('/').pop()
-      workspaceName =
-        (msg.workspaces?.find((w) => w.name === name) ?? msg.workspaces?.[0])?.name ?? null
+      workspaceName = msg.workspaces?.find((w) => w.name === name)?.name ?? null
       if (!workspaceName) {
         failures.push('no workspaceName after add_workspace')
         finish()
@@ -201,6 +200,27 @@ async function runAssertions() {
   )
   console.log(`[e2e] queue state=${detail?.state} items=${detail?.items?.length ?? 0}`)
 
+  // A blocked queue still has one sleeping scheduler. Reading its state
+  // must not cause another round, and a manual check keeps the identity.
+  const sleeping = () => detail?.scheduler?.phase === 'sleeping'
+  check(await waitFor(sleeping, 'scheduler sleeping'), 'scheduler sleeps after a local check')
+  const id = detail?.scheduler?.id
+  const latest = () => detail?.scheduler?.rounds[0]
+  check(
+    !!id && latest()?.roundNo === 1 && latest()?.outcome === 'local',
+    'first check needs no model',
+  )
+  check(
+    detail?.nextSchedulerRoundAt > Date.now() &&
+      detail?.nextSchedulerRoundAt === latest()?.nextCheckAt,
+    'sleep deadline projected independently of item deadlines',
+  )
+  send({ type: 'queue_control', workspaceName, action: 'check_now' })
+  check(
+    await waitFor(() => sleeping() && latest()?.trigger === 'manual', 'manual check'),
+    'manual check returns to sleep',
+  )
+  check(detail?.scheduler?.id === id && latest()?.roundNo === 2, 'same scheduler, next round')
   const b = itemOf('B')
   const d = itemOf('D')
   check(b?.parked === true, 'B is parked')
@@ -243,6 +263,15 @@ async function runAssertions() {
   await waitFor(() => detail?.state === 'paused', 'queue paused')
   check(detail?.state === 'paused', 'pause is honoured and projected')
   check(
+    detail?.scheduler?.phase === 'paused' && detail?.nextSchedulerRoundAt === null,
+    'pause cancels the scheduled wake',
+  )
+  send({ type: 'queue_control', workspaceName, action: 'check_now' })
+  check(
+    await waitFor(() => errors.includes('queue.checkUnavailable'), 'paused manual check refused'),
+    'cannot wake a paused scheduler',
+  )
+  check(
     (detail?.items ?? []).length >= LABELS.length,
     'pausing preserves the candidate set (facts are not discarded)',
   )
@@ -276,13 +305,24 @@ async function runAssertions() {
   await waitFor(() => detail?.state !== 'paused', 'queue resumed')
   check(detail?.state !== 'paused', 'resume leaves the paused state')
   check(
+    await waitFor(() => sleeping() && latest()?.trigger === 'resume', 'resumed scheduler'),
+    'resuming checks before sleeping again',
+  )
+  check(
+    detail?.scheduler?.id === id && latest()?.roundNo === 3,
+    'pause preserves scheduler and history',
+  )
+  check(
     (detail?.items ?? []).every((i) => i.lastAction !== 'launch'),
     'no intent was ever launched (every candidate stayed behind a gate)',
   )
 
   phase = 'stop'
   send({ type: 'stop_workflow', workspaceName })
-  await sleep(300)
+  check(
+    await waitFor(() => detail?.state === 'idle' && !detail?.scheduler, 'stopped scheduler'),
+    'stop releases scheduler',
+  )
   finish()
 }
 

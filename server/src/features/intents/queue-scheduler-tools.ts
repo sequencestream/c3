@@ -1,22 +1,27 @@
-/**
- * Per-round queue scheduling MCP tools — workspace-scoped closure, server-side
- * re-validation on every write (mirror of the advisor pattern).
- */
-import { z } from 'zod'
-import type { ZodRawShape } from 'zod'
-import { getQueueAutoMergeEnabled, getQueueSchedulerRoundMs } from '../../kernel/config/index.js'
-import { appendQueueDecisions } from './queue-store.js'
-import { mergeAuthorized, mergeRecoveryPending } from './merge-authority.js'
-import { getQueueIntentMetaById } from './queue-store.js'
-import { resolveWorkspaceRoot } from '../../state.js'
-import { getIntent, listIntents } from './store.js'
-import { markSchedulingRoundSettled, recordRoundDecision } from './queue-scheduler-state.js'
+import { z, type ZodRawShape } from 'zod'
+import type { QueueSchedulerRound } from '@ccc/shared/protocol'
+
+export interface SchedulingSnapshot {
+  tracked: boolean
+  intervalSeconds: number
+  nextRetryInSeconds: number | null
+  recoverMerge: boolean
+  actions: { kind: string; intentId: string; title: string }[]
+  mergeIntentId: string | null
+  blocked: { intentId: string; reason: string }[]
+}
+
+export interface SchedulingPlan {
+  mergeIntentId: string | null
+  waitMs: number | null
+  reason: string
+}
 
 export interface QueueSchedulerScope {
-  workspacePath: string
-  /** The scheduling agent session for this round — attribution only. */
-  sessionId: string
-  tickId: string
+  snapshot: SchedulingSnapshot
+  history: QueueSchedulerRound[]
+  signal: AbortSignal
+  submit: (plan: SchedulingPlan) => void
 }
 
 export interface QueueSchedulerToolResult {
@@ -31,146 +36,81 @@ export interface QueueSchedulerTool {
   handler: (args: unknown) => Promise<QueueSchedulerToolResult>
 }
 
-const text = (s: string): QueueSchedulerToolResult['content'] => [
-  { type: 'text' as const, text: s },
-]
-
 function ok(payload: unknown): QueueSchedulerToolResult {
-  return { content: text(JSON.stringify(payload)) }
+  return { content: [{ type: 'text', text: JSON.stringify(payload) }] }
 }
 
 function err(detail: string): QueueSchedulerToolResult {
-  return { content: text(JSON.stringify({ accepted: false, detail })), isError: true }
+  return { ...ok({ accepted: false, detail }), isError: true }
 }
 
-/** Tools exposed on the scheduling MCP route for one round. */
+// Only the current server-created closure can submit one plan. No tool can
+// launch work while the scheduling driver still owns workspace resources.
 export function buildQueueSchedulerTools(scope: QueueSchedulerScope): QueueSchedulerTool[] {
-  const ws = scope.workspacePath
-
-  const getQueueState: QueueSchedulerTool = {
-    name: 'get_queue_state',
-    description: 'Read the queue detail projection and merge-eligible intents for this workspace.',
-    inputSchema: {},
-    handler: async () => {
-      const { getQueueDetail } = await import('./workflow.js')
-      const detail = getQueueDetail(ws)
-      const mergeCandidates: { intentId: string; title: string; mergeAuthorized: boolean }[] = []
-      for (const row of listIntents(ws)) {
-        if (!row.automate) continue
-        const meta = getQueueIntentMetaById(row.id)
-        mergeCandidates.push({
-          intentId: row.id,
-          title: row.title,
-          mergeAuthorized:
-            row.reviewStatus === 'approved' &&
-            mergeAuthorized(row, meta) &&
-            !mergeRecoveryPending(meta),
+  let read = false
+  let submitted = false
+  let sealed = false
+  let mergeIntentId: string | null = null
+  const plan = z.object({ mergeIntentId: z.string().min(1).nullish() }).strict()
+  const sleep = z
+    .object({
+      reason: z.string().trim().min(1).max(240),
+      maxWaitSeconds: z.number().int().min(30).max(3600).optional(),
+    })
+    .strict()
+  return [
+    {
+      name: 'get_queue_state',
+      description: 'Read this wake-up’s current work, authorized merge candidate and gate reasons.',
+      inputSchema: {},
+      handler: async () => {
+        if (scope.signal.aborted || sealed) return err('round_closed')
+        read = true
+        return ok(scope.snapshot)
+      },
+    },
+    {
+      name: 'get_scheduling_history',
+      description: 'Read recent scheduling results, newest first.',
+      inputSchema: {},
+      handler: async () =>
+        scope.signal.aborted || sealed ? err('round_closed') : ok(scope.history),
+    },
+    {
+      name: 'submit_scheduling_plan',
+      description:
+        'Request one server-validated dispatch pass, optionally including the authorized merge.',
+      inputSchema: plan.shape,
+      handler: async (args) => {
+        if (scope.signal.aborted || submitted) return err('round_closed')
+        if (!read) return err('read_state_first')
+        const p = plan.safeParse(args)
+        if (!p.success) return err('invalid_plan')
+        const id = p.data.mergeIntentId ?? null
+        if (id !== null && id !== scope.snapshot.mergeIntentId) return err('merge_not_authorized')
+        mergeIntentId = id
+        submitted = true
+        return ok({ accepted: true })
+      },
+    },
+    {
+      name: 'sleep_until_next_check',
+      description:
+        'Seal the plan and yield this turn. The host wakes this session by deadline or earlier signal.',
+      inputSchema: sleep.shape,
+      handler: async (args) => {
+        if (scope.signal.aborted || sealed) return err('round_closed')
+        if (!submitted) return err('submit_plan_first')
+        const p = sleep.safeParse(args)
+        if (!p.success) return err('invalid_wait')
+        sealed = true
+        scope.submit({
+          mergeIntentId,
+          waitMs: p.data.maxWaitSeconds ? 1000 * p.data.maxWaitSeconds : null,
+          reason: p.data.reason,
         })
-      }
-      return ok({ detail, mergeCandidates, autoMergeEnabled: getQueueAutoMergeEnabled(ws) })
+        return ok({ accepted: true })
+      },
     },
-  }
-
-  const runDispatchPass: QueueSchedulerTool = {
-    name: 'run_dispatch_pass',
-    description:
-      'Run one kernel dispatch pass for this workspace (launch/resume/spec/relay — not merge).',
-    inputSchema: {},
-    handler: async () => {
-      const { runQueueSchedulingDispatchPass } = await import('./workflow.js')
-      const actions = await runQueueSchedulingDispatchPass(ws)
-      return ok({
-        accepted: true,
-        dispatched: actions.map((a) => ({
-          kind: a.kind,
-          intentId: 'intentId' in a ? a.intentId : null,
-        })),
-      })
-    },
-  }
-
-  const mergeIntent: QueueSchedulerTool = {
-    name: 'merge_intent_prs',
-    description: 'Merge queue-reviewed PRs for one intent when workspace auto-merge is enabled.',
-    inputSchema: { intentId: z.string().min(1) },
-    handler: async (args) => {
-      const parsed = z.object({ intentId: z.string().min(1) }).safeParse(args)
-      if (!parsed.success) return err('invalid_intent_id')
-      const { intentId } = parsed.data
-      if (!getQueueAutoMergeEnabled(ws)) {
-        return err('queue_auto_merge_disabled')
-      }
-      const intent = getIntent(intentId)
-      if (!intent) return err('intent_not_found')
-      const wsRoot = resolveWorkspaceRoot(ws) ?? ws
-      const intentRoot = resolveWorkspaceRoot(intent.workspaceName) ?? intent.workspaceName
-      if (intentRoot !== wsRoot) return err('intent_workspace_mismatch')
-      if (!intent.automate) return err('intent_not_in_queue')
-      const meta = getQueueIntentMetaById(intentId)
-      if (!mergeAuthorized(intent, meta)) {
-        return err('merge_not_authorized')
-      }
-      const { runQueueSchedulingMerge } = await import('./workflow.js')
-      const result = await runQueueSchedulingMerge(ws, intentId)
-      if (result.ok) {
-        return ok({ accepted: true, intentId, outcome: result.outcome ?? 'merged' })
-      }
-      return {
-        content: text(
-          JSON.stringify({
-            accepted: false,
-            detail: result.detail,
-            outcome: result.outcome ?? 'failed',
-          }),
-        ),
-        isError: true,
-      }
-    },
-  }
-
-  const completeRound: QueueSchedulerTool = {
-    name: 'complete_scheduling_round',
-    description: 'Record whether to schedule another round after the configured cooldown.',
-    inputSchema: {
-      continueScheduling: z.boolean(),
-      reason: z.string().min(1),
-    },
-    handler: async (args) => {
-      const parsed = z
-        .object({ continueScheduling: z.boolean(), reason: z.string().min(1) })
-        .safeParse(args)
-      if (!parsed.success) return err('invalid_round_decision')
-      const { continueScheduling, reason } = parsed.data
-      const now = Date.now()
-      appendQueueDecisions([
-        {
-          tickId: scope.tickId,
-          workspacePath: ws,
-          intentId: '',
-          decidedAt: now,
-          action: continueScheduling ? 'wait' : 'block',
-          blockedGate: continueScheduling ? 'scheduling_continue' : 'scheduling_stop',
-          rejectReason: reason,
-          attemptCount: 0,
-          backoffCount: 0,
-          nextWakeupAt: continueScheduling ? now + getQueueSchedulerRoundMs(ws) : null,
-        },
-      ])
-      recordRoundDecision(ws, { continueScheduling, reason, sessionId: scope.sessionId })
-      markSchedulingRoundSettled(scope.tickId, ws)
-      return ok({ accepted: true, continueScheduling })
-    },
-  }
-
-  return [getQueueState, runDispatchPass, mergeIntent, completeRound]
-}
-
-/** Whether the queue still has automate intents that are not terminal for scheduling. */
-export function hasTrackedQueueIntents(workspacePath: string): boolean {
-  for (const row of listIntents(workspacePath)) {
-    if (!row.automate) continue
-    if (row.status === 'done' || row.status === 'cancelled' || row.status === 'failed') continue
-    return true
-  }
-  return false
+  ]
 }

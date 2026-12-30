@@ -1,256 +1,289 @@
-/**
- * Per-workspace scheduling loop: one tool-agent round, then a workspace-configured
- * inter-round wait before the next round while the queue is running and still has tracked intents.
- * The wait may end early after a qualified queue-orchestration session stop.
- */
-import { randomUUID } from 'node:crypto'
-import { buildQueueSchedulerTools, hasTrackedQueueIntents } from './queue-scheduler-tools.js'
-import {
-  getSchedulerNextRoundAt,
-  resetQueueSchedulerStateForTests,
-  setSchedulerNextRoundAt,
-  setSchedulingSessionId,
-} from './queue-scheduler-state.js'
+import type {
+  QueueSchedulerPhase,
+  QueueSchedulerTrigger,
+  QueueSchedulerView,
+} from '@ccc/shared/protocol'
+import { getQueueSchedulerRoundMs } from '../../kernel/config/index.js'
 import { getQueueControl } from './queue-store.js'
-import { listIntents } from './store.js'
-import { getQueueAutoMergeEnabled, getQueueSchedulerRoundMs } from '../../kernel/config/index.js'
-import { mergeAuthorized } from './merge-authority.js'
-import { getQueueIntentMetaById } from './queue-store.js'
-import { resolveWorkspaceRoot } from '../../state.js'
 import { runSchedulingAgentRound } from './queue-scheduler-session.js'
+import type { SchedulingPlan, SchedulingSnapshot } from './queue-scheduler-tools.js'
+import {
+  claimSchedulingRound,
+  finishSchedulingRound,
+  openSchedulingRound,
+  restoreScheduler,
+  schedulingHistory,
+  setSchedulingDeadline,
+  updateSchedulingBinding,
+} from './queue-scheduler-store.js'
 
-/** Optional uniform round delay override — unit tests only; production uses per-workspace config. */
-let testRoundMsOverride: number | null = null
-
-/** Earliest next round after the first qualified session stop in a wait period (tests). */
-export let queueSchedulerEarlyAfterStopMs = 30_000
-
-export function setQueueSchedulerRoundMsForTests(ms: number): void {
-  testRoundMsOverride = ms
+interface SchedulerHost {
+  inspect(): SchedulingSnapshot
+  dispatch(mergeIntentId: string | null): string[]
+  publish(): void
 }
 
-export function resetQueueSchedulerRoundMsForTests(): void {
-  testRoundMsOverride = null
-}
-
-function roundDelayMs(workspacePath: string): number {
-  if (testRoundMsOverride !== null) return testRoundMsOverride
-  return getQueueSchedulerRoundMs(workspacePath)
-}
-
-export function setQueueSchedulerEarlyAfterStopMsForTests(ms: number): void {
-  queueSchedulerEarlyAfterStopMs = ms
-}
-
-export function resetQueueSchedulerEarlyAfterStopMsForTests(): void {
-  queueSchedulerEarlyAfterStopMs = 30_000
-}
-
-type Clock = () => number
-
-class QueueSchedulingLoop {
-  private timer: ReturnType<typeof setTimeout> | null = null
-  private roundInFlight = false
-  /** Regular inter-round deadline for the current wait period. */
-  private regularAt: number | null = null
-  /** First qualified session stop in this wait period; drives early reschedule only. */
-  private firstStopAt: number | null = null
+export class QueueSchedulerSession {
+  private current: QueueSchedulerView | null = null
+  private alarm: ReturnType<typeof setTimeout> | null = null
+  private active: AbortController | null = null
+  private draining: Promise<void> = Promise.resolve()
+  private tracked = false
 
   constructor(
-    readonly workspacePath: string,
-    private readonly clock: Clock,
-    private readonly runAgentRound: (workspacePath: string) => Promise<void>,
+    private readonly workspace: string,
+    private readonly host: SchedulerHost,
+    private readonly runAgent = runSchedulingAgentRound,
   ) {}
 
-  start(): void {
-    void this.scheduleRound(0)
+  get view(): QueueSchedulerView | null {
+    return this.current
+  }
+
+  // Maintenance can discover new work or a drained queue. It never restarts
+  // a live turn or changes an existing deadline.
+  sync(state: 'paused' | 'running', tracked: boolean): void {
+    this.tracked = tracked
+    try {
+      const cold = !this.current
+      if (!this.current) {
+        const id = restoreScheduler(this.workspace)
+        this.current = { id, phase: 'starting', rounds: schedulingHistory(id) }
+      }
+      const view = this.current
+      if (state === 'paused') {
+        this.halt('paused')
+        return
+      }
+      if (this.active) return
+      if (!tracked) {
+        this.halt('standby')
+        return
+      }
+      if (this.alarm) return
+      const last = view.rounds[0]
+      if (cold && last?.nextCheckAt != null) {
+        this.arm(last.nextCheckAt, last.wakeReason ?? 'deadline')
+        return
+      }
+      const trigger =
+        view.phase === 'paused'
+          ? 'resume'
+          : view.phase === 'standby'
+            ? 'queued'
+            : last
+              ? 'recovery'
+              : 'start'
+      this.arm(Date.now(), trigger)
+    } catch (err) {
+      this.failed(err)
+    }
+  }
+
+  private clearAlarm(): void {
+    if (this.alarm) clearTimeout(this.alarm)
+    this.alarm = null
+  }
+
+  private halt(phase: QueueSchedulerPhase): void {
+    this.clearAlarm()
+    this.active?.abort()
+    this.active = null
+    const view = this.current
+    if (!view) return
+    view.phase = phase
+    const last = view.rounds[0]
+    if (!last) return
+    if (last.finishedAt === null) {
+      last.finishedAt = Date.now()
+      last.outcome = 'interrupted'
+      finishSchedulingRound(view.id, last)
+    } else if (last.nextCheckAt !== null) {
+      setSchedulingDeadline(view.id, last.roundNo, null, null)
+      last.nextCheckAt = null
+      last.wakeReason = null
+    }
+  }
+
+  pause(): void {
+    try {
+      this.halt('paused')
+    } catch (err) {
+      this.failed(err)
+    }
   }
 
   stop(): void {
-    if (this.timer !== null) clearTimeout(this.timer)
-    this.timer = null
-    this.regularAt = null
-    this.firstStopAt = null
-    setSchedulerNextRoundAt(this.workspacePath, null)
-    setSchedulingSessionId(this.workspacePath, null)
-  }
-
-  get nextRoundAt(): number | null {
-    return getSchedulerNextRoundAt(this.workspacePath)
-  }
-
-  /** Whether a round is scheduled or executing (used to avoid duplicate loop starts). */
-  get active(): boolean {
-    return this.roundInFlight || this.timer !== null
-  }
-
-  /** During inter-round wait only: pull the next round earlier after a qualified session stop. */
-  noteQualifiedSessionStop(): void {
-    if (this.roundInFlight || this.timer === null || this.regularAt === null) return
-    if (this.firstStopAt === null) {
-      this.firstStopAt = this.clock()
-    }
-    const earlyAt = this.firstStopAt + queueSchedulerEarlyAfterStopMs
-    this.armTimerAt(Math.min(this.regularAt, earlyAt))
-  }
-
-  private scheduleRound(delayMs: number): void {
-    this.firstStopAt = null
-    if (delayMs <= 0) {
-      this.regularAt = null
-      setSchedulerNextRoundAt(this.workspacePath, null)
-      if (this.timer !== null) clearTimeout(this.timer)
-      this.timer = setTimeout(() => void this.runRound(), 0)
-      this.timer.unref?.()
-      return
-    }
-    const at = this.clock() + delayMs
-    this.regularAt = at
-    this.armTimerAt(at)
-  }
-
-  private armTimerAt(at: number | null): void {
-    setSchedulerNextRoundAt(this.workspacePath, at)
-    if (this.timer !== null) clearTimeout(this.timer)
-    if (at === null) {
-      this.timer = null
-      return
-    }
-    const delayMs = Math.max(0, at - this.clock())
-    this.timer = setTimeout(() => void this.runRound(), delayMs)
-    this.timer.unref?.()
-  }
-
-  private async runRound(): Promise<void> {
-    if (this.roundInFlight) return
-    if (this.timer !== null) clearTimeout(this.timer)
-    this.timer = null
-    this.regularAt = null
-    this.firstStopAt = null
-    let preflight: { running: boolean; tracked: boolean }
     try {
-      preflight = {
-        running: getQueueControl(this.workspacePath).state === 'running',
-        tracked: hasTrackedQueueIntents(this.workspacePath),
-      }
+      this.halt('stopped')
     } catch (err) {
-      console.error(`[c3:queue] 调度轮预检失败 (${this.workspacePath}):`, err)
-      this.scheduleRound(roundDelayMs(this.workspacePath))
-      return
+      this.failed(err)
     }
-    if (!preflight.running) {
-      this.stop()
-      return
-    }
-    if (!preflight.tracked) {
-      this.stop()
-      return
-    }
-    this.roundInFlight = true
-    try {
-      await this.runAgentRound(this.workspacePath)
-    } catch (err) {
-      console.error(`[c3:queue] 调度轮次失败 (${this.workspacePath}):`, err)
-    } finally {
-      this.roundInFlight = false
-    }
+    this.current = null
+  }
+
+  // Shutdown preserves a sleeping deadline. An open round is recovered as
+  // interrupted when the workspace is next loaded.
+  dispose(): void {
+    this.clearAlarm()
+    this.active?.abort()
+    this.active = null
+    this.current = null
+  }
+
+  checkNow(rebuild = false): boolean {
     if (
-      getQueueControl(this.workspacePath).state === 'running' &&
-      hasTrackedQueueIntents(this.workspacePath)
-    ) {
-      this.scheduleRound(roundDelayMs(this.workspacePath))
-    } else {
-      this.stop()
+      !this.current ||
+      (this.current.phase !== 'sleeping' && this.current.phase !== 'recovering') ||
+      this.active ||
+      !this.tracked ||
+      getQueueControl(this.workspace).state !== 'running'
+    )
+      return false
+    this.arm(Date.now(), rebuild ? 'rebuild' : 'manual')
+    this.host.publish()
+    return true
+  }
+
+  noteQualifiedStop(): void {
+    const view = this.current
+    const last = view?.rounds[0]
+    if (!view || view.phase !== 'sleeping' || !last?.nextCheckAt || last.wakeReason !== 'deadline')
+      return
+    const at = Date.now() + 30_000
+    if (at >= last.nextCheckAt) return
+    try {
+      setSchedulingDeadline(view.id, last.roundNo, at, 'early')
+      last.nextCheckAt = at
+      last.wakeReason = 'early'
+      this.arm(at, 'early')
+      this.host.publish()
+    } catch (err) {
+      this.failed(err)
     }
   }
-}
 
-const loops = new Map<string, QueueSchedulingLoop>()
+  private arm(at: number, trigger: QueueSchedulerTrigger): void {
+    this.clearAlarm()
+    const view = this.current
+    if (!view) return
+    view.phase = at <= Date.now() ? 'starting' : trigger === 'recovery' ? 'recovering' : 'sleeping'
+    this.alarm = setTimeout(
+      () => {
+        this.alarm = null
+        if (view !== this.current || this.active) return
+        const token = new AbortController()
+        this.active = token
+        // An aborted driver may still be restoring its MCP configuration.
+        this.draining = this.draining
+          .then(() => this.turn(view, trigger, token))
+          .catch((err) => {
+            if (!token.signal.aborted) this.failed(err)
+          })
+      },
+      Math.max(0, at - Date.now()),
+    )
+    this.alarm.unref?.()
+  }
 
-function loopKey(workspaceRef: string): string {
-  return resolveWorkspaceRoot(workspaceRef) ?? workspaceRef
-}
+  private failed(err: unknown): void {
+    console.error('[c3:queue] scheduler unavailable', this.workspace, err)
+    this.clearAlarm()
+    this.active?.abort()
+    this.active = null
+    this.current = null
+    this.host.publish()
+  }
 
-/** Deterministic scheduling round: runs MCP tool handlers without a live agent (tests). */
-export async function runDeterministicSchedulingRound(workspacePath: string): Promise<void> {
-  const tickId = randomUUID()
-  const sessionId = `queue-scheduler-${tickId}`
-  setSchedulingSessionId(workspacePath, sessionId)
-  const scope = { workspacePath, sessionId, tickId }
-  const tools = buildQueueSchedulerTools(scope)
-  const byName = Object.fromEntries(tools.map((t) => [t.name, t]))
-
-  await byName.get_queue_state!.handler({})
-  await byName.run_dispatch_pass!.handler({})
-
-  if (getQueueAutoMergeEnabled(workspacePath)) {
-    for (const row of listIntents(workspacePath)) {
-      const meta = getQueueIntentMetaById(row.id)
-      if (mergeAuthorized(row, meta)) {
-        await byName.merge_intent_prs!.handler({ intentId: row.id })
+  private async turn(
+    view: QueueSchedulerView,
+    trigger: QueueSchedulerTrigger,
+    token: AbortController,
+  ): Promise<void> {
+    const signal = token.signal
+    if (signal.aborted) return
+    if (getQueueControl(this.workspace).state !== 'running') {
+      this.halt('paused')
+      return
+    }
+    const prior = view.rounds[0]
+    const round = openSchedulingRound(
+      this.workspace,
+      view.id,
+      (prior?.roundNo ?? 0) + 1,
+      trigger,
+      trigger === 'rebuild' ? null : (prior?.agentSessionId ?? null),
+    )
+    view.rounds = [round, ...view.rounds.slice(0, 29)]
+    view.phase = 'checking'
+    this.host.publish()
+    let plan: SchedulingPlan | null = null
+    try {
+      const snapshot = this.host.inspect()
+      this.tracked = snapshot.tracked
+      const needsAgent = snapshot.actions.length > 0 || snapshot.mergeIntentId !== null
+      if (needsAgent) {
+        let bindingFailed = false
+        plan = await this.runAgent({
+          workspacePath: this.workspace,
+          schedulerId: view.id,
+          round,
+          snapshot,
+          signal,
+          history: view.rounds.slice(1, 6),
+          bind: (sessionId) => {
+            if (signal.aborted) return
+            try {
+              updateSchedulingBinding(view.id, round.roundNo, sessionId)
+            } catch (err) {
+              // The relay converts thrown callbacks to driver failures. A lost
+              // binding must also prevent its otherwise safe local fallback.
+              bindingFailed = true
+              throw err
+            }
+            round.agentSessionId = sessionId
+            this.host.publish()
+          },
+        })
+        if (bindingFailed) throw new Error('scheduler binding not persisted')
       }
+      if (signal.aborted) return
+      if (
+        getQueueControl(this.workspace).state !== 'running' ||
+        !claimSchedulingRound(view.id, round.roundNo)
+      ) {
+        throw new Error('scheduling claim refused')
+      }
+      round.outcome = needsAgent ? (plan ? 'agent' : 'fallback') : 'local'
+      if (needsAgent || snapshot.recoverMerge) {
+        view.phase = 'dispatching'
+        this.host.publish()
+        // Only a sealed Agent plan can authorize a NEW merge. A local pass may
+        // reconcile an earlier, uncertain forge result without resending it.
+        const actions = this.host.dispatch(plan?.mergeIntentId ?? null)
+        round.summary = actions.length ? actions.join(' · ') : null
+      } else {
+        round.summary = null
+      }
+      if (plan?.reason) round.summary = [round.summary, plan.reason].filter(Boolean).join(' · ')
+      if (round.summary) round.summary = round.summary.slice(0, 512)
+    } catch (err) {
+      if (signal.aborted) return
+      console.error('[c3:queue] scheduling check failed', this.workspace, err)
+      round.outcome = 'failed'
     }
+    if (signal.aborted) return
+    const now = Date.now()
+    round.finishedAt = now
+    if (this.tracked) {
+      const interval = getQueueSchedulerRoundMs(this.workspace)
+      round.nextCheckAt = now + Math.min(interval, plan?.waitMs ?? interval)
+      round.wakeReason = round.outcome === 'failed' ? 'recovery' : 'deadline'
+    }
+    finishSchedulingRound(view.id, round)
+    this.active = null
+    if (round.nextCheckAt !== null) this.arm(round.nextCheckAt, round.wakeReason ?? 'deadline')
+    else view.phase = 'standby'
+    this.host.publish()
   }
-
-  const cont = hasTrackedQueueIntents(workspacePath)
-  await byName.complete_scheduling_round!.handler({
-    continueScheduling: cont,
-    reason: cont ? '仍有待跟踪意图' : '队列已清空',
-  })
-}
-
-let agentRoundRunner: (workspacePath: string) => Promise<void> = runSchedulingAgentRound
-
-export function setSchedulingAgentRoundRunnerForTests(
-  fn: (workspacePath: string) => Promise<void>,
-): void {
-  agentRoundRunner = fn
-}
-
-export function resetSchedulingAgentRoundRunnerForTests(): void {
-  agentRoundRunner = runDeterministicSchedulingRound
-}
-
-function loopFor(workspaceRef: string, clock: Clock = Date.now): QueueSchedulingLoop {
-  const key = loopKey(workspaceRef)
-  let loop = loops.get(key)
-  if (!loop) {
-    loop = new QueueSchedulingLoop(key, clock, agentRoundRunner)
-    loops.set(key, loop)
-  }
-  return loop
-}
-
-export function startQueueSchedulingLoop(workspaceRef: string): void {
-  loopFor(workspaceRef).start()
-}
-
-/** Start the scheduling loop when the queue is running and idle, without resetting an active round. */
-export function ensureQueueSchedulingLoop(workspaceRef: string): void {
-  const key = loopKey(workspaceRef)
-  const control = getQueueControl(key)
-  if (control.state !== 'running') return
-  if (!hasTrackedQueueIntents(key)) return
-  const existing = loops.get(key)
-  if (existing?.active) return
-  loopFor(workspaceRef).start()
-}
-
-export function stopQueueSchedulingLoop(workspaceRef: string): void {
-  const key = loopKey(workspaceRef)
-  loops.get(key)?.stop()
-  loops.delete(key)
-}
-
-export function noteQualifiedQueueSessionStop(workspaceRef: string): void {
-  loopFor(workspaceRef).noteQualifiedSessionStop()
-}
-
-export function resetQueueSchedulingForTests(): void {
-  for (const loop of loops.values()) loop.stop()
-  loops.clear()
-  resetQueueSchedulerRoundMsForTests()
-  resetQueueSchedulerEarlyAfterStopMsForTests()
-  resetSchedulingAgentRoundRunnerForTests()
-  resetQueueSchedulerStateForTests()
 }

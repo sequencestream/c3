@@ -11,44 +11,44 @@ import {
   type QueueSchedulerMcpBinding,
   type ServedQueueSchedulerMcp,
 } from '../../transport/queue-scheduler-mcp/index.js'
-import {
-  markSchedulingRoundSettled,
-  resetQueueSchedulerStateForTests,
-} from './queue-scheduler-state.js'
+import type { SchedulingTurn } from './queue-scheduler-session.js'
+import { getByC3Id } from '../sessions/session-metadata-store.js'
+import { mintC3SessionId } from '../../kernel/agent/session/accessor.js'
+import { buildQueueSchedulerTools } from './queue-scheduler-tools.js'
 
 const wsA = '/proj/sched-session-a'
 const wsB = '/proj/sched-session-b'
+vi.mock('../sessions/session-metadata-store.js', () => ({ getByC3Id: vi.fn() }))
 
-vi.mock('../../state.js', () => ({
-  resolveWorkspaceRoot: (ref: string) => ref,
-  resolveRegisteredWorkspaceRoot: (ref: string) => ref,
-}))
-
-vi.mock('./store.js', () => ({
-  listIntents: vi.fn(() => [
-    { id: 'i1', automate: true, status: 'todo', title: 't', reviewStatus: null, prs: [] },
-  ]),
-  getIntent: vi.fn(),
-  isStoreAvailable: vi.fn(() => true),
-}))
-
-vi.mock('./queue-store.js', () => ({
-  getQueueControl: vi.fn(() => ({ state: 'running', startedAt: 1, forceSkipped: [] })),
-  appendQueueDecisions: vi.fn(() => true),
-  getQueueIntentMetaById: vi.fn(() => ({})),
-}))
-
-vi.mock('../../kernel/config/index.js', () => ({
-  getQueueAutoMergeEnabled: vi.fn(() => false),
-  getQueueSchedulerRoundMs: vi.fn(() => 60_000),
-}))
-
-vi.mock('./workflow.js', () => ({
-  getQueueDetail: vi.fn(() => ({ items: [] })),
-  runQueueSchedulingDispatchPass: vi.fn(async () => []),
-  runQueueSchedulingMerge: vi.fn(async () => ({ ok: true, detail: 'ok' })),
-}))
-
+function turn(workspacePath: string): SchedulingTurn {
+  return {
+    workspacePath,
+    schedulerId: 'q',
+    bind: vi.fn(),
+    signal: new AbortController().signal,
+    history: [],
+    snapshot: {
+      tracked: true,
+      mergeIntentId: null,
+      actions: [],
+      recoverMerge: false,
+      intervalSeconds: 60,
+      nextRetryInSeconds: null,
+      blocked: [],
+    },
+    round: {
+      roundNo: 1,
+      startedAt: 1,
+      trigger: 'start',
+      agentSessionId: null,
+      finishedAt: null,
+      outcome: null,
+      summary: null,
+      nextCheckAt: null,
+      wakeReason: null,
+    },
+  }
+}
 vi.mock('../automations/relay-session.js', () => ({
   runRelaySession: vi.fn(),
 }))
@@ -123,7 +123,7 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
   beforeEach(async () => {
     tokenSerial = 0
     boundScopes.length = 0
-    resetQueueSchedulerStateForTests()
+
     const { wireQueueSchedulerMcp } = await import('./queue-scheduler-session.js')
     wireQueueSchedulerMcp(trackingMcp)
     const agentTarget = await import('../sessions/agent-target.js')
@@ -137,38 +137,57 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
 
   afterEach(async () => {
     const { wireQueueSchedulerMcp } = await import('./queue-scheduler-session.js')
-    wireQueueSchedulerMcp(null as never)
-    resetQueueSchedulerStateForTests()
+    wireQueueSchedulerMcp(null)
   })
 
-  it('disposes the round token after relay settles normally', async () => {
+  it('reuses the bound native id on the next turn with a fresh MCP binding', async () => {
     const relay = await import('../automations/relay-session.js')
-    vi.mocked(relay.runRelaySession).mockImplementation(async () => {
-      const scope = boundScopes.at(-1)!
-      markSchedulingRoundSettled(scope.tickId, scope.workspacePath)
+    const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
+    const first = turn(wsA)
+    vi.mocked(relay.runRelaySession).mockImplementation(async (spec) => {
+      spec.onSessionBound?.('vendor-sid')
+      const [read, , submit, sleep] = buildQueueSchedulerTools(boundScopes.at(-1)!)
+      await read.handler({})
+      await submit.handler({})
+      await sleep.handler({ reason: 'waiting', maxWaitSeconds: 40 })
       return { ok: true, error: null, sessionId: 'vendor-sid' }
     })
-    const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await runSchedulingAgentRound(wsA)
+    expect(await runSchedulingAgentRound(first)).toMatchObject({ waitMs: 40000 })
     expect(await probeToken('round-token-1')).toBe(404)
-  })
-
-  it('disposes the round token even when fallback dispatch pass rejects', async () => {
-    const relay = await import('../automations/relay-session.js')
-    vi.mocked(relay.runRelaySession).mockResolvedValue({
-      ok: false,
-      error: 'driver blew up',
-      sessionId: null,
-    })
-    const workflow = await import('./workflow.js')
-    vi.mocked(workflow.runQueueSchedulingDispatchPass).mockRejectedValueOnce(
-      new Error('persist failed'),
+    const id = mintC3SessionId({ vendor: 'cursor', vendorSessionId: 'vendor-sid' })
+    expect(first.bind).toHaveBeenCalledWith(id)
+    const next = turn(wsA)
+    next.round.agentSessionId = id
+    vi.mocked(getByC3Id).mockReturnValue({
+      bound: true,
+      workspacePath: wsA,
+      sessionKind: 'tool',
+      agentId: toolAgent.id,
+      vendor: 'cursor',
+      vendorSessionId: 'vendor-sid',
+      state: 'alive',
+    } as ReturnType<typeof getByC3Id>)
+    await runSchedulingAgentRound(next)
+    expect(relay.runRelaySession).toHaveBeenLastCalledWith(
+      expect.objectContaining({ resumeSessionId: 'vendor-sid', signal: next.signal }),
     )
-    const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await expect(runSchedulingAgentRound(wsA)).rejects.toThrow('persist failed')
-    expect(await probeToken('round-token-1')).toBe(404)
+    expect(await probeToken('round-token-2')).toBe(404)
+    const other = turn(wsB)
+    other.round.agentSessionId = id
+    await runSchedulingAgentRound(other)
+    expect(vi.mocked(relay.runRelaySession).mock.calls.at(-1)![0].resumeSessionId).toBeUndefined()
   })
-
+  it('revokes MCP on abort even before driver cleanup', async () => {
+    const relay = await import('../automations/relay-session.js')
+    const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
+    const controller = new AbortController()
+    vi.mocked(relay.runRelaySession).mockImplementation(async () => {
+      controller.abort()
+      expect(await probeToken('round-token-1')).toBe(404)
+      return { ok: false, error: 'cancelled', sessionId: null }
+    })
+    await runSchedulingAgentRound({ ...turn(wsA), signal: controller.signal })
+  })
   it('disposes when relay fails before the driver (cursor_cli_missing)', async () => {
     const relay = await import('../automations/relay-session.js')
     vi.mocked(relay.runRelaySession).mockResolvedValue({
@@ -177,7 +196,7 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
       sessionId: null,
     })
     const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await runSchedulingAgentRound(wsA)
+    await runSchedulingAgentRound(turn(wsA))
     expect(await probeToken('round-token-1')).toBe(404)
   })
 
@@ -189,7 +208,7 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
       sessionId: 'partial-sid',
     })
     const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await runSchedulingAgentRound(wsA)
+    await runSchedulingAgentRound(turn(wsA))
     expect(await probeToken('round-token-1')).toBe(404)
   })
 
@@ -201,16 +220,12 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
       sessionId: null,
     })
     const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await runSchedulingAgentRound(wsA)
+    await runSchedulingAgentRound(turn(wsA))
     expect(await probeToken('round-token-1')).toBe(404)
   })
 
   it('does not revoke another workspace binding when one round fails', async () => {
-    const keeper = innerMcp.bind({
-      workspacePath: wsA,
-      sessionId: 'keeper',
-      tickId: 'keeper-tick',
-    })
+    const keeper = innerMcp.bind({ ...turn(wsA), submit: vi.fn() })
     const keeperToken = tokenOf(keeper.servers.c3.url)
     expect(await probeToken(keeperToken)).not.toBe(404)
 
@@ -221,7 +236,7 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
       sessionId: null,
     })
     const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await runSchedulingAgentRound(wsB)
+    await runSchedulingAgentRound(turn(wsB))
 
     expect(await probeToken('round-token-2')).toBe(404)
     expect(await probeToken(keeperToken)).not.toBe(404)
@@ -229,11 +244,7 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
   })
 
   it('returns to the baseline binding count after two consecutive start failures', async () => {
-    const keeper = innerMcp.bind({
-      workspacePath: wsA,
-      sessionId: 'keeper',
-      tickId: 'keeper-tick',
-    })
+    const keeper = innerMcp.bind({ ...turn(wsA), submit: vi.fn() })
     const keeperToken = tokenOf(keeper.servers.c3.url)
     expect(await probeToken(keeperToken)).not.toBe(404)
 
@@ -244,8 +255,8 @@ describe('runSchedulingAgentRound — MCP bind lifetime', () => {
       sessionId: null,
     })
     const { runSchedulingAgentRound } = await import('./queue-scheduler-session.js')
-    await runSchedulingAgentRound(wsA)
-    await runSchedulingAgentRound(wsA)
+    await runSchedulingAgentRound(turn(wsA))
+    await runSchedulingAgentRound(turn(wsA))
 
     expect(await probeToken('round-token-2')).toBe(404)
     expect(await probeToken('round-token-3')).toBe(404)

@@ -85,10 +85,13 @@ vi.mock('./queue-store.js', () => {
 })
 
 vi.mock('./queue-scheduler.js', () => ({
-  startQueueSchedulingLoop: vi.fn(),
-  stopQueueSchedulingLoop: vi.fn(),
-  ensureQueueSchedulingLoop: vi.fn(),
-  resetQueueSchedulingForTests: vi.fn(),
+  QueueSchedulerSession: class {
+    sync = vi.fn()
+    stop = vi.fn()
+    pause = vi.fn()
+    dispose = vi.fn()
+    noteQualifiedStop = vi.fn()
+  },
 }))
 
 vi.mock('../../kernel/config/index.js', () => ({
@@ -145,7 +148,7 @@ vi.mock('../sessions/session-metadata-store.js', () => ({
   deleteByVendorId: vi.fn(),
   updateRealRowTitle: vi.fn(),
   upsertBoundRow: vi.fn(),
-  upsertPendingRow: vi.fn(),
+  upsertPendingRow: vi.fn(() => true),
 }))
 
 vi.mock('../../sessions.js', () => ({

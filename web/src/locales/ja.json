@@ -2942,7 +2942,8 @@
     "queue": {
       "intentRequired": "このキュー操作には意図の指定が必要です。",
       "notParked": "その意図は park されていません。",
-      "overrideNotApplicable": "その意図には上書きできる自動判定がありません。"
+      "overrideNotApplicable": "その意図には上書きできる自動判定がありません。",
+      "checkUnavailable": "確認中、一時停止中、または作業がありません。"
     },
     "mcpApiKey": {
       "unknown": "この API キーは存在しません (id {id})。",
@@ -3788,9 +3789,9 @@
       },
       "queueSchedulerInterval": {
         "title": {
-          "label": "インテントキューのスケジューリング間隔"
+          "label": "調整セッションの確認間隔"
         },
-        "hint": "キューが実行中で追跡対象のインテントがある間、各スケジューリングエージェントラウンド終了後、次のラウンドまでこの時間待ちます。キュー開始後の最初のラウンドは即時です。既定は 1 分。変更しても進行中のカウントダウンは再計算されず、新しい値はラウンド終了後の次の待機から適用されます。",
+        "hint": "初回は即時確認し、同じセッションで最大この時間（既定は 1 分）休止します。計画や作業終了で早まることがあります。変更は次回の休止から有効です。",
         "field": {
           "label": "スケジューリング間隔"
         },
@@ -4345,7 +4346,7 @@
     "title": "自動化キュー",
     "refresh": "更新",
     "empty": "自動化候補の意図はありません。意図の自動化スイッチを入れるとキューに入ります。",
-    "note": "キューは固定間隔で照合します。ここでの手動操作は必ず 1 つのカーネル動作に対応し、権限・spec 承認・依存・並行・継続予算・コミット/プッシュ成功といったハードゲートはすべて維持されます。",
+    "note": "一時停止中も実行中の作業は続きます。手動確認でも依存関係、仕様、権限、並行数の制約が適用されます。",
     "state": {
       "idle": "停止中",
       "running": "実行中",
@@ -4353,12 +4354,12 @@
       "awaiting_gate": "並行ゲート待ち",
       "developing": "開発中",
       "fixing": "lint 修正中",
-      "done": "完了",
+      "done": "キューは空です",
       "error": "エラー"
     },
     "nextWakeup": {
-      "label": "次回の起床",
-      "nextTick": "次の tick"
+      "label": "次回確認",
+      "nextTick": "—"
     },
     "countdown": {
       "minutesSeconds": "(残り {minutes}:{seconds})",
@@ -4371,7 +4372,7 @@
     "field": {
       "blocked": "ブロック理由",
       "position": "キュー {position} 番目",
-      "nextWakeup": "次回の起床",
+      "nextWakeup": "再試行可能時刻",
       "lastDecision": "直近の判断",
       "attempts": "試行回数",
       "attemptsValue": "失敗 {attempts} 回 / バックオフ {backoffs} 回",
@@ -4430,6 +4431,48 @@
       "pr_merging": "意図のアクティブ PR をマージ中",
       "pr_merge_failed": "PR マージ失敗 — 人に引き渡し",
       "pr_merge_unconfirmed": "PR マージ結果未確認 — 人に引き渡し"
+    },
+    "scheduler": {
+      "agent": "エージェントの会話 {id}",
+      "items": "キューの意図",
+      "history": "調整履歴",
+      "session": "調整セッション",
+      "check": "今すぐ確認",
+      "early": "作業セッションの終了により確認を前倒し",
+      "round": "第 {n} 回",
+      "empty": "確認履歴はありません",
+      "readonly": "エージェント履歴は読み取り専用です。キュー操作で調整します。",
+      "unbound": "実行できる作業があるとセッションを作成します。",
+      "rebuild": "セッションを再作成",
+      "rebuildHint": "キューと履歴を残し、次回は新しいエージェントセッションを使用します。",
+      "stopHint": "調整セッションを終了し、キューで実行中の開発を中止します。",
+      "phase": {
+        "starting": "起動中",
+        "checking": "確認中",
+        "dispatching": "割り当て中",
+        "sleeping": "休止中",
+        "standby": "待機中",
+        "paused": "一時停止中",
+        "recovering": "復旧中",
+        "stopped": "停止済み"
+      },
+      "trigger": {
+        "start": "起動",
+        "resume": "再開",
+        "manual": "手動確認",
+        "queued": "新しい作業",
+        "deadline": "定刻起動",
+        "early": "早期起動",
+        "recovery": "復旧",
+        "rebuild": "再作成"
+      },
+      "outcome": {
+        "agent": "エージェント確認",
+        "local": "ローカル確認、モデル呼び出しなし",
+        "fallback": "エージェントまたは計画を利用できず、カーネルが確認",
+        "interrupted": "中断",
+        "failed": "確認失敗、復旧待ち"
+      }
     }
   },
   "logs": {

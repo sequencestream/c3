@@ -9,9 +9,9 @@
  * This is control-layer code, not an action executor: nothing here writes queue
  * state or starts anything.
  */
-import type { WorkflowStatus } from '@ccc/shared/protocol'
+import type { WorkflowStatus, QueueSchedulerView, QueueIntentDetail } from '@ccc/shared/protocol'
 import type { QueueDecision, QueueReconcileOutput } from '../../kernel/queue/index.js'
-import { emptyQueueIntentMeta, relayEngaged } from '../../kernel/queue/index.js'
+import { emptyQueueIntentMeta, queueCandidate } from '../../kernel/queue/index.js'
 import { activeIntentPrs } from '@ccc/shared'
 import { getGitBranchMode } from '../../kernel/config/index.js'
 import { pathToName } from '../../state.js'
@@ -23,7 +23,6 @@ import {
   latestQueueDecisionByIntent,
   type QueueControlRow,
 } from './queue-store.js'
-import { getSchedulerNextRoundAt, getSchedulingSessionId } from './queue-scheduler-state.js'
 
 // ---------------------------------------------------------------------------
 // WorkflowStatus
@@ -70,29 +69,7 @@ export function projectStatus(
 // ---------------------------------------------------------------------------
 
 /** The queue's per-intent view for the queue page. */
-export interface QueueIntentView {
-  intentId: string
-  title: string
-  blockedReason: string
-  blockedDetail: string
-  nextWakeupAt: number | null
-  lastAction: string
-  lastDecidedAt: number | null
-  attemptCount: number
-  backoffCount: number
-  backoffUntil: number | null
-  parked: boolean
-  parkReason: string | null
-  parkDetail: string | null
-  forceSkipped: boolean
-  /**
-   * Place in the line while the concurrency gate holds this intent back; `null`
-   * otherwise. Unlike the fields above it NEVER falls back to the persisted
-   * decision log: a stale position would keep claiming a place the queue has
-   * already re-sorted.
-   */
-  queuePosition: number | null
-}
+export type QueueIntentView = QueueIntentDetail
 
 export interface QueueDetailView {
   state: WorkflowStatus['state']
@@ -100,6 +77,7 @@ export interface QueueDetailView {
   nextWakeupAt: number | null
   nextSchedulerRoundAt: number | null
   schedulingSessionId: string | null
+  scheduler: QueueSchedulerView | null
   items: QueueIntentView[]
 }
 
@@ -112,6 +90,7 @@ export interface QueueDetailView {
 export function buildQueueDetail(
   workspacePath: string,
   live: {
+    scheduler?: QueueSchedulerView | null
     state: WorkflowStatus['state']
     tickId: string
     nextWakeupAt: number | null
@@ -133,22 +112,19 @@ export function buildQueueDetail(
   const items: QueueIntentView[] = intents
     .filter((r) => {
       const m = meta[r.id] ?? emptyQueueIntentMeta(r.id)
-      return (
-        (r.automate && (r.status === 'todo' || r.status === 'in_progress')) ||
-        relayEngaged({
-          worktreeMode,
-          automate: r.automate,
-          status: r.status,
-          hasActivePr: activeIntentPrs(r.prs).length > 0,
-          reviewStatus: r.reviewStatus,
-          impactLevel: r.impactLevel,
-          // An approved intent the queue is still landing stays on the page: the
-          // merge is queue work, and hiding it would claim the queue is finished
-          // while it is talking to a forge.
-          mergeAuthorized: mergeAuthorized(r, m),
-          mergeRecovery: mergeRecoveryPending(m),
-        })
-      )
+      return queueCandidate({
+        worktreeMode,
+        automate: r.automate,
+        status: r.status,
+        hasActivePr: activeIntentPrs(r.prs).length > 0,
+        reviewStatus: r.reviewStatus,
+        impactLevel: r.impactLevel,
+        // An approved intent the queue is still landing stays on the page: the
+        // merge is queue work, and hiding it would claim the queue is finished
+        // while it is talking to a forge.
+        mergeAuthorized: mergeAuthorized(r, m),
+        mergeRecovery: mergeRecoveryPending(m),
+      })
     })
     .map((r) => {
       const m = meta[r.id] ?? emptyQueueIntentMeta(r.id)
@@ -157,6 +133,8 @@ export function buildQueueDetail(
       return {
         intentId: r.id,
         title: r.title,
+        status: r.status,
+        priority: r.priority,
         blockedReason: d?.reason ?? prev?.blockedGate ?? '',
         blockedDetail: d?.detail ?? prev?.rejectReason ?? '',
         nextWakeupAt: d?.nextWakeupAt ?? prev?.nextWakeupAt ?? null,
@@ -177,8 +155,12 @@ export function buildQueueDetail(
     state: live.state,
     tickId: live.tickId,
     nextWakeupAt: live.nextWakeupAt,
-    nextSchedulerRoundAt: getSchedulerNextRoundAt(workspacePath),
-    schedulingSessionId: getSchedulingSessionId(workspacePath),
+    scheduler: live.scheduler ?? null,
+    nextSchedulerRoundAt:
+      live.scheduler?.phase === 'sleeping' || live.scheduler?.phase === 'recovering'
+        ? (live.scheduler.rounds[0]?.nextCheckAt ?? null)
+        : null,
+    schedulingSessionId: live.scheduler?.rounds[0]?.agentSessionId ?? null,
     items,
   }
 }

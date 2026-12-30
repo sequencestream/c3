@@ -17,7 +17,7 @@ import {
   recordSpecWarnings,
 } from './spec-metrics-store.js'
 import { resetDbForTests } from '../../kernel/infra/db.js'
-import { resetStoreForTests } from './store.js'
+import { getIntentsDb, resetStoreForTests } from './store.js'
 
 function warning(
   ruleId = 'no-duplicate-fact',
@@ -68,12 +68,11 @@ describe('recordSpecWarnings', () => {
       fingerprint: 'fp',
       warning: warning(),
     }))
-    // A value SQLite cannot store forces the insert to fail mid-batch.
-    const poisoned = [
-      ...rows,
-      { intentId: 'i2', fingerprint: 'fp', warning: { ...warning(), ruleId: undefined as never } },
-    ]
-    expect(() => recordSpecWarnings(poisoned)).not.toThrow()
+    // Exercise an actual SQLite failure mid-batch. Some drivers accept
+    // undefined for the nullable rule_id and simply bind it as NULL.
+    getIntentsDb()!.exec(`CREATE TEMP TRIGGER reject_warning BEFORE INSERT ON spec_metrics
+      WHEN NEW.rule_id = 'rejected' BEGIN SELECT RAISE(ABORT, 'test write failure'); END`)
+    const poisoned = [...rows, { intentId: 'i2', fingerprint: 'fp', warning: warning('rejected') }]
     expect(recordSpecWarnings(poisoned)).toBe(0)
   })
 })

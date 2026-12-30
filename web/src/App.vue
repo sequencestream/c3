@@ -275,6 +275,8 @@ const {
   // ---- automation queue page ----
   queuePageOpen,
   currentQueueDetail,
+  schedulerTranscript,
+  loadSchedulerTranscript,
   openQueuePage,
   closeQueuePage,
   refreshQueueDetail,
@@ -1038,7 +1040,17 @@ function onFilesChatWidth(px: number): void {
 
             <Queue
               v-else-if="activeTab === 'intents' && intentsProject && queuePageOpen"
+              :key="intentsProject"
               :detail="currentQueueDetail"
+              :transcript="
+                schedulerTranscript?.workspaceName === intentsProject &&
+                schedulerTranscript.sessionId === currentQueueDetail?.schedulingSessionId
+                  ? schedulerTranscript.items
+                  : undefined
+              "
+              @load-session="loadSchedulerTranscript"
+              @start="startWorkflow"
+              @stop="stopWorkflow"
               @control="queueControl"
               @refresh="refreshQueueDetail"
               @close="closeQueuePage"

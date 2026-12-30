@@ -88,6 +88,11 @@ export function seedConfig(target) {
     dst.exec(
       'CREATE TABLE IF NOT EXISTS schema_migrations (id TEXT PRIMARY KEY, applied_at INTEGER NOT NULL);',
     )
+    // Reopening the same isolated instance must preserve its own workspace
+    // settings, queue state and credentials. Seed only on first boot.
+    const seeded = dst.prepare('SELECT 1 FROM schema_migrations WHERE id=?')
+    if (IMPORT_MARKERS.every((id) => seeded.get(id))) return target
+    dst.exec('BEGIN')
     const real = realDbPath()
     if (existsSync(real)) copyConfigTables(real, dst)
     // Stamped whether or not anything was copied: an isolated server must never
@@ -96,6 +101,7 @@ export function seedConfig(target) {
       'INSERT OR REPLACE INTO schema_migrations (id, applied_at) VALUES (?,?)',
     )
     for (const id of IMPORT_MARKERS) stamp.run(id, Date.now())
+    dst.exec('COMMIT')
   } finally {
     dst.close()
   }

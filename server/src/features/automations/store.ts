@@ -39,7 +39,7 @@ import {
 } from '@ccc/shared'
 import { eventTypeMatches } from '../../kernel/events/event-match.js'
 import { computeNextRunAt, isValidCron } from '@ccc/shared/cron'
-import { getDb, isDbAvailable, type Db } from '../../kernel/infra/db.js'
+import { getDb, isDbAvailable, tableExists, type Db } from '../../kernel/infra/db.js'
 import { getTimezone } from '../../kernel/config/index.js'
 import {
   activityRegistry,
@@ -493,7 +493,8 @@ export function runningAutomationIdsForWorkspace(workspacePath: string): string[
  */
 export function runningAutomationSessionIdsForWorkspace(workspacePath: string): string[] {
   const d = db()
-  if (!d) return []
+  // A registered workspace can predate its first session. The projection is lazy.
+  if (!d || !tableExists(d, 'session_metadata')) return []
   const rows = d.all<{ vendor_session_id: string }>(
     `SELECT DISTINCT sm.vendor_session_id AS vendor_session_id
        FROM session_metadata sm

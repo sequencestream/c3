@@ -272,6 +272,7 @@ export interface AppMethods {
   openQueuePage(): void
   closeQueuePage(): void
   refreshQueueDetail(): void
+  loadSchedulerTranscript(): void
   queueControl(action: QueueControlAction, intentId?: string): void
   selectIntentSession(sessionId: string): void
   /**

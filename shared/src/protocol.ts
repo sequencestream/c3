@@ -142,6 +142,7 @@ export type ClientToServer =
   | IntentMsg.ClientStartWorkflow
   | IntentMsg.ClientStopWorkflow
   | IntentMsg.ClientGetQueueDetail
+  | IntentMsg.ClientGetSchedulerTranscript
   | IntentMsg.ClientGetParkRecoveryStats
   | IntentMsg.ClientQueueControl
   | IntentMsg.ClientCreatePr
@@ -260,6 +261,7 @@ export type ServerToClient =
   | IntentMsg.ServerIntentLogsList
   | IntentMsg.ServerWorkflowStatus
   | IntentMsg.ServerQueueDetail
+  | IntentMsg.ServerSchedulerTranscript
   | IntentMsg.ServerParkRecoveryStats
   | IntentMsg.ServerCreatePrResponse
   | IntentMsg.ServerCreatePrProgress

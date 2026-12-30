@@ -1056,6 +1056,34 @@ export interface QueueIntentDetail {
   queuePosition: number | null
 }
 
+export type QueueSchedulerTrigger =
+  'start' | 'resume' | 'manual' | 'queued' | 'deadline' | 'early' | 'recovery' | 'rebuild'
+export type QueueSchedulerPhase =
+  | 'starting'
+  | 'checking'
+  | 'dispatching'
+  | 'sleeping'
+  | 'standby'
+  | 'paused'
+  | 'recovering'
+  | 'stopped'
+export interface QueueSchedulerRound {
+  roundNo: number
+  trigger: QueueSchedulerTrigger
+  agentSessionId: string | null
+  startedAt: number
+  finishedAt: number | null
+  outcome: 'agent' | 'local' | 'fallback' | 'interrupted' | 'failed' | null
+  summary: string | null
+  nextCheckAt: number | null
+  wakeReason: 'deadline' | 'early' | 'recovery' | null
+}
+export interface QueueSchedulerView {
+  id: string
+  phase: QueueSchedulerPhase
+  rounds: QueueSchedulerRound[]
+}
+
 /** A workspace queue's per-intent detail projection. */
 export interface QueueDetail {
   workspaceName: string
@@ -1063,8 +1091,9 @@ export interface QueueDetail {
   /** Id of the reconcile pass this projection came from; `''` before the first. */
   tickId: string
   nextWakeupAt: number | null
-  /** When the next per-round scheduling agent is due; `null` when not scheduled. */
+  /** When the scheduler next wakes; `null` when not scheduled. */
   nextSchedulerRoundAt?: number | null
+  scheduler?: QueueSchedulerView | null
   /** Latest scheduling agent session id for audit; `null` when idle. */
   schedulingSessionId?: string | null
   items: QueueIntentDetail[]
@@ -1098,7 +1127,15 @@ export interface ParkRecoveryStats {
  * among the follow-ups the kernel would already consider.
  */
 export type QueueControlAction =
-  'pause' | 'resume' | 'force_skip' | 'unskip' | 'unpark' | 'override_continue' | 'override_block'
+  | 'pause'
+  | 'resume'
+  | 'check_now'
+  | 'rebuild_scheduler'
+  | 'force_skip'
+  | 'unskip'
+  | 'unpark'
+  | 'override_continue'
+  | 'override_block'
 
 /**
  * One intent proposed by the intent-communication agent via the

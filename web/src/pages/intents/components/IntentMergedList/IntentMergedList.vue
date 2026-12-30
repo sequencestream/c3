@@ -84,7 +84,7 @@ onUnmounted(() => document.removeEventListener('click', onDocumentClick))
 watch(isMobile, closeMobileActionsMenu)
 
 // ---- 自动化按钮 ----
-const AUTO_RUNNING_STATES = new Set(['running', 'developing', 'fixing', 'awaiting_gate'])
+const AUTO_RUNNING_STATES = new Set(['running', 'developing', 'fixing', 'awaiting_gate', 'done'])
 const autoRunning = computed(
   () => props.automation && AUTO_RUNNING_STATES.has(props.automation.state),
 )

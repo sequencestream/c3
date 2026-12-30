@@ -354,10 +354,12 @@ describe('reconcileQueue — gates', () => {
     expect(decisionFor(pass({ unparked: true }), 'X')).toMatchObject({
       reason: 'blocked_force_skipped',
     })
-    // The spec sub-state replaces the raw gate verdict for an unapproved spec.
-    // (The cooldown is released first: the spec phase honours the SAME
-    // self-excitation guard as development.)
-    const specStep = pass({ unparked: true, unskipped: true, cooldownExpired: true })
+    // A spec launch must itself pass the dependency gate. A blocked
+    // authoring attempt consumes neither a dispatch nor the spec slot.
+    const held = pass({ unparked: true, unskipped: true, cooldownExpired: true })
+    expect(decisionFor(held, 'X')?.reason).toBe('blocked_dependency')
+    expect(held.actions.some((a) => a.kind === 'launch_spec')).toBe(false)
+    const specStep = pass({ unparked: true, unskipped: true, cooldownExpired: true, depDone: true })
     expect(decisionFor(specStep, 'X')).toMatchObject({ reason: 'spec_authoring' })
     expect(specStep.actions).toContainEqual(
       expect.objectContaining({ kind: 'launch_spec', intentId: 'X' }),
@@ -1366,9 +1368,20 @@ describe('reconcileQueue — queue-level states', () => {
       }),
     )
     expect(out.nextWakeupAt).toBe(NOW + 12_000)
+    expect(out.nextRetryAt).toBe(NOW + 12_000)
 
     const plain = reconcileQueue(input({ intents: [intent({ id: 'A' })] }))
-    expect(plain.nextWakeupAt).toBe(NOW + 10_000)
+    expect(plain.nextWakeupAt).toBe(NOW + QUEUE_TICK_MS)
+    expect(plain.nextRetryAt).toBeNull()
+
+    // A real retry can coincide with a tick. Keep its provenance.
+    const coincident = reconcileQueue(
+      input({
+        intents: [intent({ id: 'A' })],
+        meta: { A: meta('A', { cooldownUntil: NOW + QUEUE_TICK_MS }) },
+      }),
+    )
+    expect(coincident.nextRetryAt).toBe(NOW + QUEUE_TICK_MS)
   })
 })
 

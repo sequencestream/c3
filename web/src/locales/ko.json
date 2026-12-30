@@ -2942,7 +2942,8 @@
     "queue": {
       "intentRequired": "이 큐 작업에는 의도 지정이 필요합니다.",
       "notParked": "해당 의도는 park 상태가 아닙니다.",
-      "overrideNotApplicable": "해당 의도에는 덮어쓸 자동 판정이 없습니다."
+      "overrideNotApplicable": "해당 의도에는 덮어쓸 자동 판정이 없습니다.",
+      "checkUnavailable": "확인 중이거나 일시 중지되었거나 대기 중인 작업이 없습니다."
     },
     "mcpApiKey": {
       "unknown": "이 API 키가 더 이상 존재하지 않습니다 (id {id}).",
@@ -3788,9 +3789,9 @@
       },
       "queueSchedulerInterval": {
         "title": {
-          "label": "인텐트 큐 스케줄링 간격"
+          "label": "스케줄러 세션 확인 주기"
         },
-        "hint": "큐가 실행 중이고 추적할 인텐트가 있을 때, 각 스케줄링 에이전트 라운드가 끝난 뒤 다음 라운드까지 이 시간만큼 대기합니다. 큐를 시작한 뒤 첫 라운드는 즉시 실행됩니다. 기본값 1분. 변경해도 진행 중인 카운트다운은 다시 잡히지 않으며, 새 값은 라운드가 끝난 뒤 다음 대기부터 적용됩니다.",
+        "hint": "처음에는 즉시 확인하고 같은 세션에서 최대 이 시간만큼 쉽니다(기본 1분). 계획이나 작업 종료로 더 빨리 깨어날 수 있습니다. 변경은 다음 휴식부터 적용됩니다.",
         "field": {
           "label": "스케줄링 간격"
         },
@@ -4345,7 +4346,7 @@
     "title": "자동화 큐",
     "refresh": "새로고침",
     "empty": "자동화 후보 의도가 없습니다. 의도의 자동화 스위치를 켜면 큐에 들어갑니다.",
-    "note": "큐는 고정 주기로 대사합니다. 여기의 모든 수동 동작은 정확히 하나의 커널 동작에 대응하며, 권한·spec 승인·의존성·동시성·계속 실행 예산·커밋/푸시 성공 등 하드 게이트는 그대로 유지됩니다.",
+    "note": "일시 중지해도 진행 중인 작업은 계속됩니다. 수동 확인도 의존성, 사양, 권한 및 동시 실행 제한을 따릅니다.",
     "state": {
       "idle": "중지됨",
       "running": "실행 중",
@@ -4353,12 +4354,12 @@
       "awaiting_gate": "동시성 게이트 대기",
       "developing": "개발 중",
       "fixing": "lint 수정 중",
-      "done": "완료",
+      "done": "대기열 비어 있음",
       "error": "오류"
     },
     "nextWakeup": {
-      "label": "다음 깨우기",
-      "nextTick": "다음 tick"
+      "label": "다음 확인",
+      "nextTick": "—"
     },
     "countdown": {
       "minutesSeconds": "({minutes}:{seconds} 남음)",
@@ -4371,7 +4372,7 @@
     "field": {
       "blocked": "차단 사유",
       "position": "대기열 {position}번째",
-      "nextWakeup": "다음 깨우기",
+      "nextWakeup": "재시도 가능 시각",
       "lastDecision": "최근 결정",
       "attempts": "시도 횟수",
       "attemptsValue": "실패 {attempts}회 / 백오프 {backoffs}회",
@@ -4430,6 +4431,48 @@
       "pr_merging": "의도의 활성 PR 병합 중",
       "pr_merge_failed": "PR 병합 실패 — 사람에게 반환",
       "pr_merge_unconfirmed": "PR 병합 결과 미확인 — 사람에게 반환"
+    },
+    "scheduler": {
+      "agent": "에이전트 대화 {id}",
+      "items": "대기열 의도",
+      "history": "예약 기록",
+      "session": "스케줄러 세션",
+      "check": "지금 확인",
+      "early": "작업 세션이 종료되어 확인을 앞당김",
+      "round": "{n}회차",
+      "empty": "아직 기록이 없습니다",
+      "readonly": "에이전트 기록은 읽기 전용입니다. 대기열에서 제어하세요.",
+      "unbound": "실행할 작업이 생기면 에이전트 세션을 만듭니다.",
+      "rebuild": "세션 다시 만들기",
+      "rebuildHint": "대기열과 기록을 유지하고 다음에 새 에이전트 세션을 사용합니다.",
+      "stopHint": "스케줄러 세션을 종료하고 대기열의 진행 중인 개발 작업을 중단합니다.",
+      "phase": {
+        "starting": "시작 중",
+        "checking": "확인 중",
+        "dispatching": "배정 중",
+        "sleeping": "절전 중",
+        "standby": "대기 중",
+        "paused": "일시 중지",
+        "recovering": "복구 중",
+        "stopped": "중지됨"
+      },
+      "trigger": {
+        "start": "시작",
+        "resume": "재개",
+        "manual": "수동 확인",
+        "queued": "새 작업",
+        "deadline": "예약 깨우기",
+        "early": "조기 깨우기",
+        "recovery": "복구",
+        "rebuild": "세션 재생성"
+      },
+      "outcome": {
+        "agent": "에이전트 확인",
+        "local": "모델 호출 없이 로컬 확인",
+        "fallback": "에이전트 또는 계획을 사용할 수 없어 커널이 확인함",
+        "interrupted": "중단됨",
+        "failed": "확인 실패, 복구 대기 중"
+      }
     }
   },
   "logs": {

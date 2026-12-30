@@ -45,6 +45,8 @@ import {
 import { parsePrIdentity } from './pr-identity.js'
 import { prTargetFailureText, resolvePrTarget } from './pr-target.js'
 import { registerPendingDevLink } from './dev-link.js'
+import { sessionAgentTargetForRole } from '../sessions/agent-target.js'
+import { upsertPendingRow } from '../sessions/session-metadata-store.js'
 import { buildDevPrompt } from './dev-prompt.js'
 import { publishIntentStatusTransition } from './lifecycle-events.js'
 import { JudgeUnavailableError, judgeCompletion, type JudgeVerdict } from './judge.js'
@@ -273,6 +275,9 @@ function buildFirstTurn(
   }
 
   // Fresh launch — mirror the manual `startDevelopment` git strategy.
+  const agentTarget = sessionAgentTargetForRole('work', ctx.workspacePath)
+  if (!agentTarget.ok) throw new Error(`开发 Agent 组不可用: ${agentTarget.groupRef}`)
+  const { agent, ref } = agentTarget.target
   const pendingId = `${PENDING_SESSION_PREFIX}${randomUUID()}`
   let effectiveCwd: string
   if (getGitBranchMode(ctx.workspacePath) === 'worktree') {
@@ -297,10 +302,24 @@ function buildFirstTurn(
     if (branch) setBranchName(req.id, branch)
   }
 
+  // Run launch resolves a pending session by its routing reference. Without
+  // this binding a background launch silently uses the system default.
+  if (
+    !upsertPendingRow({
+      pendingId,
+      workspacePath: ctx.workspacePath,
+      vendor: agent.vendor,
+      agentId: ref,
+      title: req.title,
+      ownerKind: 'intent',
+      ownerId: req.id,
+    })
+  )
+    throw new Error('无法保存开发会话的 Agent 绑定')
   const rt = ensureRuntime(
     pendingId,
     ctx.workspacePath,
-    getDefaultMode(ctx.workspacePath),
+    getDefaultMode(ctx.workspacePath, agent.vendor),
     [],
     'work',
     undefined,

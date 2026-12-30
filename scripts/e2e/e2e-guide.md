@@ -313,7 +313,7 @@ Needs only the default agent (spends two short tool-less turns of real tokens).
 
 Drives the deterministic scheduling kernel over the real wire protocol. Seeds a
 throwaway git workspace with four `automate` intents — `A`, `B`, `C` (independent)
-and `D` (depends on `B`) — starts the queue, then parks `B`.
+and `D` (depends on `B`) — parks `B` before starting the queue. It checks that the blocked queue sleeps without a model, that a manual check advances the same scheduler, that pause cancels its deadline and resume keeps its identity, and that stop releases it.
 
 PASS asserts the properties the queue exists to guarantee:
 
@@ -341,6 +341,18 @@ Spends **no** agent tokens and needs the intent db (`c3.db`).
 
 - `pnpm build && node scripts/e2e/isolated-server.mjs --port 13000`
 - `node scripts/e2e/e2e-queue-test.mjs ws://localhost:13000/ws` → expect `RESULT: PASS`.
+
+## 调度会话自然唤醒与进程重启（真实 Agent，按量计费）
+
+先运行 `pnpm build`。此项单独启动隔离服务，需要已配置可用的工具 Agent。
+
+- `node scripts/e2e/e2e-queue-scheduler-session-test.mjs --live` 跑三轮真实调度。
+- 加 `--with-work` 让第三轮派发真实开发任务，检查工作会话结果、意图完成状态和 `hello.txt` 内容。该模式还需要可用的开发与验收 Agent。可用环境变量 `C3_E2E_WORK_AGENT_ID` 为临时工作区指定开发 Agent，脚本会校验实际绑定。仅在该临时工作区将 Claude Code 设为 `acceptEdits`，Git 远端是临时目录内的本地裸仓库。
+- 加 `--with-work --overdue` 让服务停机至第二轮的截止时间过后 3 秒。新进程启动后，只读查询临时库，确认第 3 轮在首个 WebSocket 连接前已自动启动。
+
+脚本在临时工作区创建一条候选，在每个只测调度的回合取快照后临时跳过它，休眠后解除跳过，以免开发完成信号提前唤醒调度。全程不发手动检查指令。第二轮休眠时终止服务进程，再用同一临时库启动。隔离启动器只在首次建库时复制配置。
+
+通过条件包括两次到期唤醒、重启后保留原有截止时间或补跑已到期的回合、三轮均由 Agent 提交计划并请求休眠、调度身份与 c3 会话及厂商原生 ID 保持一致。Claude Code 额外核对原生会话里的工具调用。脚本结束后删除临时库和仓库，厂商 CLI 仍可能保留自身会话记录。
 
 ## Spec automation (author → review → opt-in machine approval → revoke)
 

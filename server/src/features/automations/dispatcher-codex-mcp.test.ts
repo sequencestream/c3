@@ -156,6 +156,27 @@ afterEach(() => {
 })
 
 describe('codex automation MCP bridge — mount opt-in', () => {
+  it('resumes the native thread and propagates cancellation while the driver is active', async () => {
+    const controller = new AbortController()
+    let start: { resume?: string; signal: AbortSignal } | undefined
+    codexStart.fn = (o) => {
+      start = o as typeof start
+      controller.abort()
+      return Promise.resolve(successfulRun())
+    }
+    const patches: Record<string, unknown>[] = []
+    await execute(
+      codexAutomation({ toolAllowlist: [] }),
+      'scheduler',
+      (_id, p) => patches.push(p),
+      undefined,
+      { resumeSessionId: SID, signal: controller.signal },
+    )
+    expect(start?.resume).toBe(SID)
+    expect(start?.signal.aborted).toBe(true)
+    expect(patches.at(-1)?.status).toBe('failed')
+  })
+
   it('does NOT bind and passes no c3 mcpServers when no c3 tool is selected', async () => {
     const { route, binds } = fakeRoute()
     setAutomationHttpMcp(route)

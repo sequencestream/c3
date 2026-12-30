@@ -1,9 +1,8 @@
-/**
- * Launches one tool-agent scheduling round with the workspace-scoped scheduler MCP.
- */
 import { randomUUID } from 'node:crypto'
+import type { QueueSchedulerRound } from '@ccc/shared/protocol'
 import type { ServedQueueSchedulerMcp } from '../../transport/queue-scheduler-mcp/index.js'
 import { sessionAgentTargetForRole } from '../sessions/agent-target.js'
+import { getByC3Id } from '../sessions/session-metadata-store.js'
 import { mintC3SessionId } from '../../kernel/agent/session/accessor.js'
 import { runRelaySession } from '../automations/relay-session.js'
 import {
@@ -11,104 +10,90 @@ import {
   QUEUE_SCHEDULER_MAX_WALL_CLOCK_MS,
   QUEUE_SCHEDULER_TOOL_ALLOWLIST,
 } from './queue-scheduler-prompt.js'
-import { buildQueueSchedulerTools, hasTrackedQueueIntents } from './queue-scheduler-tools.js'
-import {
-  markSchedulingRoundOpen,
-  markSchedulingRoundSettled,
-  schedulingRoundNeedsFallback,
-  setSchedulingSessionId,
-} from './queue-scheduler-state.js'
+import type { SchedulingPlan, SchedulingSnapshot } from './queue-scheduler-tools.js'
 
 let schedulerMcp: ServedQueueSchedulerMcp | null = null
 
-export function wireQueueSchedulerMcp(served: ServedQueueSchedulerMcp): void {
+export function wireQueueSchedulerMcp(served: ServedQueueSchedulerMcp | null): void {
   schedulerMcp = served
 }
 
-export function getQueueSchedulerMcpForTests(): ServedQueueSchedulerMcp | null {
-  return schedulerMcp
+export interface SchedulingTurn {
+  workspacePath: string
+  schedulerId: string
+  round: QueueSchedulerRound
+  history: QueueSchedulerRound[]
+  snapshot: SchedulingSnapshot
+  signal: AbortSignal
+  bind: (sessionId: string | null) => void
 }
 
-/** Production scheduling round via tool agent + scheduler MCP. */
-export async function runSchedulingAgentRound(workspacePath: string): Promise<void> {
-  if (!schedulerMcp) {
-    const { runDeterministicSchedulingRound } = await import('./queue-scheduler.js')
-    await runDeterministicSchedulingRound(workspacePath)
-    return
-  }
-
+export async function runSchedulingAgentRound(
+  turn: SchedulingTurn,
+): Promise<SchedulingPlan | null> {
+  const { workspacePath, round, snapshot, history, signal } = turn
   const target = sessionAgentTargetForRole('tool', workspacePath)
-  if (!target.ok) {
-    console.error(`[c3:queue] 调度 Agent 不可用 (${workspacePath})`)
-    await fallbackRound(workspacePath)
-    return
-  }
-
-  const tickId = randomUUID()
+  if (!schedulerMcp || !target.ok || signal.aborted) return null
+  const { vendor, id: agentId } = target.target.agent
+  const row = round.agentSessionId ? getByC3Id(round.agentSessionId) : null
+  const resumeSessionId =
+    row?.bound &&
+    row.sessionKind === 'tool' &&
+    row.workspacePath === workspacePath &&
+    row.agentId === agentId &&
+    row.vendor === vendor &&
+    row.state !== 'orphaned' &&
+    row.state !== 'ghost'
+      ? (row.vendorSessionId ?? undefined)
+      : undefined
+  if (round.agentSessionId && !resumeSessionId) turn.bind(null)
   const executionId = randomUUID()
-  const pendingId = `queue-scheduler-pending-${executionId}`
-  setSchedulingSessionId(workspacePath, pendingId)
-
-  const scope = { workspacePath, sessionId: pendingId, tickId }
-  markSchedulingRoundOpen(tickId, workspacePath)
-  const binding = schedulerMcp.bind(scope)
-  const prompt = buildQueueSchedulerPrompt({
-    workspacePath,
-    tickId,
-    vendor: target.target.agent.vendor,
-    executionId,
+  const tickId = `${turn.schedulerId}/${round.roundNo}`
+  let plan: SchedulingPlan | null = null
+  const binding = schedulerMcp.bind({
+    snapshot,
+    history,
+    signal,
+    submit: (p) => {
+      plan = p
+    },
   })
-
+  const dispose = () => binding.dispose()
+  signal.addEventListener('abort', dispose, { once: true })
   try {
     const outcome = await runRelaySession({
       workspaceName: workspacePath,
-      vendor: target.target.agent.vendor,
-      agentId: target.target.agent.id,
-      prompt,
+      vendor,
+      agentId,
+      prompt: buildQueueSchedulerPrompt({ workspacePath, tickId, vendor, executionId }),
       toolAllowlist: QUEUE_SCHEDULER_TOOL_ALLOWLIST,
       cwd: workspacePath,
       maxWallClockMs: QUEUE_SCHEDULER_MAX_WALL_CLOCK_MS,
       title: '队列调度',
       executionId,
-      projection: {
-        title: '队列调度',
-        sessionKind: 'tool',
-      },
+      projection: { title: '队列调度', sessionKind: 'tool' },
       c3McpBinding: binding,
+      resumeSessionId,
+      signal,
       onSessionBound: (vendorSessionId) => {
-        const c3Id = mintC3SessionId({
-          vendor: target.target.agent.vendor,
-          vendorSessionId,
-        })
-        setSchedulingSessionId(workspacePath, c3Id)
+        if (!signal.aborted) turn.bind(mintC3SessionId({ vendor, vendorSessionId }))
       },
     })
+    if (signal.aborted) return null
     if (!outcome.ok) {
-      console.error(
-        `[c3:queue] 调度 Agent 回合失败 (${workspacePath}): ${outcome.error ?? 'unknown'}`,
+      console.error('[c3:queue] scheduling turn failed', workspacePath, outcome.error)
+      if (
+        resumeSessionId &&
+        /session.*(not found|does not exist)|no conversation found|thread.*not found|unknown session/i.test(
+          outcome.error ?? '',
+        )
       )
+        turn.bind(null)
+      return null
     }
+    return plan
   } finally {
-    // Revoke this round's token before fallback — fallback handlers must not depend
-    // on the MCP route. Driver `finally` may have disposed already; idempotent.
-    binding.dispose()
-    if (schedulingRoundNeedsFallback(tickId, workspacePath)) {
-      await fallbackRound(workspacePath)
-    }
+    signal.removeEventListener('abort', dispose)
+    dispose()
   }
-}
-
-async function fallbackRound(workspacePath: string): Promise<void> {
-  const tickId = randomUUID()
-  const sessionId = `queue-scheduler-fallback-${tickId}`
-  const tools = buildQueueSchedulerTools({ workspacePath, sessionId, tickId })
-  const byName = Object.fromEntries(tools.map((t) => [t.name, t]))
-  await byName.get_queue_state!.handler({})
-  await byName.run_dispatch_pass!.handler({})
-  const cont = hasTrackedQueueIntents(workspacePath)
-  await byName.complete_scheduling_round!.handler({
-    continueScheduling: cont,
-    reason: cont ? 'fallback:仍有待跟踪意图' : 'fallback:队列已清空',
-  })
-  markSchedulingRoundSettled(tickId, workspacePath)
 }

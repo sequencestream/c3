@@ -3,18 +3,10 @@
  * kernel (`kernel/queue`).
  *
  * ── How the queue moves ──────────────────────────────────────────────────────
- * A fixed 10s tick, a coalesced dirty mark from a lifecycle event, and the
- * one-shot pass at server startup all enter the SAME idempotent pass:
- *
- *   facts (ledger snapshot + run liveness + persisted scheduling metadata)
- *     → `reconcileQueue` (pure)
- *     → decisions written to `queue_decision_log`
- *     → actions dispatched to the action families
- *
- * Nothing depends on a particular event arriving. Events do not carry decision
- * material; they only say "look again". A dropped `run:settled` therefore costs
- * one tick of latency instead of stalling the queue forever, and a crash or
- * restart is recovered by re-deriving state from the ledger.
+ * Startup, lifecycle events and a periodic safety pass reconcile facts and
+ * maintenance only. The workspace scheduler owns the wake-up deadline. It
+ * previews candidates, then claims a single fresh dispatch pass. No event,
+ * transcript or model output can authorize a launch past a kernel gate.
  *
  * ── What lives here, and what does not ───────────────────────────────────────
  * This file is the queue's CONTROL layer: the hooks bag, `pickNext`, the
@@ -39,6 +31,8 @@ import type { QueueAction, QueueDecision, QueueReconcileOutput } from '../../ker
 import {
   CoalescingRunner,
   QUEUE_COOLDOWN_MS,
+  QUEUE_DISPATCH_ACTION_KINDS,
+  queueCandidate,
   QUEUE_TICK_MS,
   reconcileQueue,
 } from '../../kernel/queue/index.js'
@@ -59,6 +53,7 @@ import {
   getDefaultMainBranch,
   getGitBranchMode,
   getQueueAutoMergeEnabled,
+  getQueueSchedulerRoundMs,
   getSddEnabled,
   getSpecMachineApprovalEnabled,
   getSpecReviewRequired,
@@ -99,13 +94,8 @@ import {
   executeWaitUserInvolve,
   recordFailure,
 } from './queue-outcome-actions.js'
-import {
-  ensureQueueSchedulingLoop,
-  noteQualifiedQueueSessionStop,
-  resetQueueSchedulingForTests,
-  startQueueSchedulingLoop,
-  stopQueueSchedulingLoop,
-} from './queue-scheduler.js'
+import { QueueSchedulerSession } from './queue-scheduler.js'
+import type { SchedulingSnapshot } from './queue-scheduler-tools.js'
 
 // ---------------------------------------------------------------------------
 // Public types
@@ -196,8 +186,11 @@ const RELAY_RUN_LABEL: Readonly<Record<'launch_review' | 'launch_fix' | 'merge_p
 // Controller
 // ---------------------------------------------------------------------------
 
+const dispatchKinds = new Set<string>(QUEUE_DISPATCH_ACTION_KINDS)
+
 class QueueController {
   readonly status: WorkflowStatus
+  readonly scheduler: QueueSchedulerSession
   private abort = new AbortController()
   private readonly runner: CoalescingRunner
   private readonly inFlight = new Map<string, InFlightRun>()
@@ -234,6 +227,17 @@ class QueueController {
   ) {
     this.status = idleStatus(workspacePath)
     this.runner = new CoalescingRunner(() => this.pass())
+    this.scheduler = new QueueSchedulerSession(workspacePath, {
+      inspect: () => this.inspect(),
+      dispatch: (id) =>
+        this.runSchedulingDispatchPass(id)
+          .filter((a) => dispatchKinds.has(a.kind))
+          .map((a) => {
+            const title = 'intentId' in a ? getIntent(a.intentId)?.title : ''
+            return `${a.kind} ${title ?? ''}`.trim()
+          }),
+      publish: () => this.hooks.broadcastQueueDetail(this.workspacePath),
+    })
   }
 
   // ── Public surface ────────────────────────────────────────────────────────
@@ -279,6 +283,7 @@ class QueueController {
 
   /** User stopped the queue: abort in-flight runs and return to `idle`. */
   stop(): void {
+    this.scheduler.stop()
     this.abort.abort()
     this.abort = new AbortController()
     this.inFlight.clear()
@@ -290,10 +295,12 @@ class QueueController {
     this.nextWakeupAt = null
     Object.assign(this.status, idleStatus(this.workspacePath))
     this.emit()
+    this.hooks.broadcastQueueDetail(this.workspacePath)
   }
 
   dispose(): void {
     this.disposed = true
+    this.scheduler.dispose()
     this.abort.abort()
   }
 
@@ -316,20 +323,13 @@ class QueueController {
 
   // ── The single idempotent pass ────────────────────────────────────────────
 
-  private async pass(): Promise<void> {
-    if (this.disposed) return
+  private evaluate(
+    control: QueueControlRow,
+    mode: 'maintenance' | 'preview' | 'dispatch',
+    mergeIntentId?: string | null,
+  ) {
     const now = Date.now()
     const tickId = randomUUID()
-    this.lastTickId = tickId
-
-    const control = getQueueControl(this.workspacePath)
-    if (control.state === 'idle') {
-      Object.assign(this.status, idleStatus(this.workspacePath))
-      this.decisions = []
-      this.emit()
-      return
-    }
-
     // Read the whole workspace snapshot at once. An unreadable ledger fails the
     // pass closed: no launches, no failure counting, one workspace-level record.
     let intents: Intent[] | null
@@ -347,13 +347,15 @@ class QueueController {
     if (intents) sweepMergeGrants(this.workspacePath, intents)
 
     const sddEnabled = getSddEnabled(this.workspacePath)
+    const facts = (intents ?? []).map((r) => toFact(r, this.workspacePath, sddEnabled))
+    const worktreeMode = getGitBranchMode(this.workspacePath) === 'worktree'
     const output = reconcileQueue({
       now,
       tickId,
       workspacePath: this.workspacePath,
       control,
       snapshotOk,
-      intents: (intents ?? []).map((r) => toFact(r, this.workspacePath, sddEnabled)),
+      intents: facts,
       runs: probeRunFacts(intents ?? [], now, this.hooks, this.awaitingSince),
       meta: getQueueIntentMeta(this.workspacePath),
       inFlight: this.inFlightIntentIds,
@@ -372,166 +374,78 @@ class QueueController {
       specInFlight: [...this.specInFlight.keys()],
       relayRuns: probeRelayRunFacts(intents ?? [], this.hooks, now),
       relayInFlight: [...this.relayInFlight.keys()],
-      // Hygiene ticks project facts and maintenance actions only — dispatch and
-      // kernel merge move to the per-round scheduling agent.
-      autonomousDispatch: false,
-      kernelAutoMerge: false,
+      autonomousDispatch: mode !== 'maintenance',
+      kernelAutoMerge:
+        mode !== 'maintenance' &&
+        mergeIntentId !== null &&
+        getQueueAutoMergeEnabled(this.workspacePath),
+      requestedMergeIntentId: mergeIntentId ?? undefined,
     })
-
-    this.decisions = output.decisions
-    this.nextWakeupAt = output.nextWakeupAt
-    persistNewDecisions(this.workspacePath, output, now)
-    this.execute(output.actions, now)
-    this.project(output, control)
+    return {
+      now,
+      output,
+      snapshotOk,
+      tracked: facts.some((r) => queueCandidate({ ...r, worktreeMode })),
+      intents,
+    }
   }
 
-  /**
-   * Scheduling round dispatch: run the kernel with work-starting actions enabled
-   * but without kernel-initiated merge (merge is only via scheduling MCP).
-   */
-  async runSchedulingDispatchPass(): Promise<readonly QueueAction[]> {
-    if (this.disposed) return []
-    const now = Date.now()
-    const tickId = randomUUID()
+  private inspect(): SchedulingSnapshot {
     const control = getQueueControl(this.workspacePath)
-    if (control.state === 'idle') return []
-
-    let intents: Intent[] | null
-    try {
-      intents = isStoreAvailable() ? listIntents(this.workspacePath) : null
-    } catch {
-      intents = null
-    }
-    if (!intents) return []
-    if (intents) sweepMergeGrants(this.workspacePath, intents)
-
-    const sddEnabled = getSddEnabled(this.workspacePath)
-    const output = reconcileQueue({
-      now,
-      tickId,
-      workspacePath: this.workspacePath,
-      control,
-      snapshotOk: true,
-      intents: intents.map((r) => toFact(r, this.workspacePath, sddEnabled)),
-      runs: probeRunFacts(intents, now, this.hooks, this.awaitingSince),
-      meta: getQueueIntentMeta(this.workspacePath),
-      inFlight: this.inFlightIntentIds,
-      gitBranchMode: getGitBranchMode(this.workspacePath),
-      defaultMainBranch: getDefaultMainBranch(this.workspacePath) ?? null,
-      deliveries: deliveryGateFacts(this.workspacePath),
-      sddEnabled,
-      specReviewRequired: getSpecReviewRequired(this.workspacePath),
-      machineApprovalEnabled: getSpecMachineApprovalEnabled(this.workspacePath),
-      automationConcurrency: getAutomationConcurrency(this.workspacePath),
-      specRuns: probeSpecRunFacts(intents, this.hooks, now),
-      specInFlight: [...this.specInFlight.keys()],
-      relayRuns: probeRelayRunFacts(intents, this.hooks, now),
-      relayInFlight: [...this.relayInFlight.keys()],
-      autonomousDispatch: true,
-      kernelAutoMerge: false,
+    const { output, snapshotOk, tracked, intents, now } = this.evaluate(control, 'preview')
+    if (!snapshotOk || control.state !== 'running') throw new Error('queue snapshot unavailable')
+    const titles = new Map(intents?.map((i) => [i.id, i.title]))
+    const actions = output.actions.flatMap((a) => {
+      if (!dispatchKinds.has(a.kind) || a.kind === 'merge_prs' || !('intentId' in a)) return []
+      return [{ kind: a.kind, intentId: a.intentId, title: titles.get(a.intentId) ?? '' }]
     })
+    const merge = output.actions.find((a) => a.kind === 'merge_prs')
+    return {
+      tracked,
+      intervalSeconds: getQueueSchedulerRoundMs(this.workspacePath) / 1000,
+      nextRetryInSeconds:
+        output.nextRetryAt === null
+          ? null
+          : Math.max(0, Math.ceil((output.nextRetryAt - now) / 1000)),
+      actions,
+      mergeIntentId: merge && !merge.recover ? merge.intentId : null,
+      recoverMerge: !!merge?.recover,
+      blocked: output.decisions
+        .filter((d) => d.action === 'block' || d.action === 'wait')
+        .map((d) => ({ intentId: d.intentId, reason: d.reason })),
+    }
+  }
 
-    this.lastTickId = tickId
-    this.decisions = output.decisions
-    this.nextWakeupAt = output.nextWakeupAt
-    persistNewDecisions(this.workspacePath, output, now)
-    this.execute(output.actions, now)
-    this.project(output, control)
+  private async pass(): Promise<void> {
+    if (this.disposed) return
+    const control = getQueueControl(this.workspacePath)
+    if (control.state === 'idle') {
+      Object.assign(this.status, idleStatus(this.workspacePath))
+      this.decisions = []
+      this.emit()
+      return
+    }
+    const { output, now, tracked, snapshotOk } = this.evaluate(control, 'maintenance')
+    if (snapshotOk) this.scheduler.sync(control.state, tracked)
+    this.commitPass(output, now, control)
+  }
+
+  runSchedulingDispatchPass(mergeIntentId: string | null = null): readonly QueueAction[] {
+    const control = getQueueControl(this.workspacePath)
+    if (this.disposed || control.state !== 'running') return []
+    const { output, now, snapshotOk } = this.evaluate(control, 'dispatch', mergeIntentId)
+    if (!snapshotOk) throw new Error('queue snapshot unavailable')
+    this.commitPass(output, now, control)
     return output.actions
   }
 
-  /** Execute one MCP-requested merge for a queue-reviewed intent. */
-  async runSchedulingMerge(
-    intentId: string,
-  ): Promise<{ ok: boolean; detail: string; outcome?: 'merged' | 'failed' | 'skipped' }> {
-    const req = getIntent(intentId)
-    if (!req) return { ok: false, detail: 'intent_not_found', outcome: 'skipped' }
-    const intentRoot = resolveWorkspaceRoot(req.workspaceName) ?? req.workspaceName
-    if (intentRoot !== this.workspacePath) {
-      return { ok: false, detail: 'intent_workspace_mismatch', outcome: 'skipped' }
-    }
-    if (!req.automate) {
-      return { ok: false, detail: 'intent_not_in_queue', outcome: 'skipped' }
-    }
-    if (!getQueueAutoMergeEnabled(this.workspacePath)) {
-      return { ok: false, detail: 'queue_auto_merge_disabled', outcome: 'skipped' }
-    }
-    const control = getQueueControl(this.workspacePath)
-    if (control.state !== 'running') {
-      return { ok: false, detail: 'queue_not_running', outcome: 'skipped' }
-    }
-    if (this.relayInFlight.has(intentId)) {
-      return { ok: false, detail: 'merge_already_in_flight', outcome: 'skipped' }
-    }
-    const now = Date.now()
-    const tickId = randomUUID()
-    let intents: Intent[] | null
-    try {
-      intents = isStoreAvailable() ? listIntents(this.workspacePath) : null
-    } catch {
-      intents = null
-    }
-    if (!intents) {
-      return { ok: false, detail: 'intent_snapshot_unavailable', outcome: 'skipped' }
-    }
-    sweepMergeGrants(this.workspacePath, intents)
-    const sddEnabled = getSddEnabled(this.workspacePath)
-    const output = reconcileQueue({
-      now,
-      tickId,
-      workspacePath: this.workspacePath,
-      control,
-      snapshotOk: true,
-      intents: intents.map((r) => toFact(r, this.workspacePath, sddEnabled)),
-      runs: probeRunFacts(intents, now, this.hooks, this.awaitingSince),
-      meta: getQueueIntentMeta(this.workspacePath),
-      inFlight: this.inFlightIntentIds,
-      gitBranchMode: getGitBranchMode(this.workspacePath),
-      defaultMainBranch: getDefaultMainBranch(this.workspacePath) ?? null,
-      deliveries: deliveryGateFacts(this.workspacePath),
-      sddEnabled,
-      specReviewRequired: getSpecReviewRequired(this.workspacePath),
-      machineApprovalEnabled: getSpecMachineApprovalEnabled(this.workspacePath),
-      automationConcurrency: getAutomationConcurrency(this.workspacePath),
-      specRuns: probeSpecRunFacts(intents, this.hooks, now),
-      specInFlight: [...this.specInFlight.keys()],
-      relayRuns: probeRelayRunFacts(intents, this.hooks, now),
-      relayInFlight: [...this.relayInFlight.keys()],
-      autonomousDispatch: false,
-      kernelAutoMerge: true,
-    })
-    const mergeAction = output.actions.find(
-      (a): a is Extract<QueueAction, { kind: 'merge_prs' }> =>
-        a.kind === 'merge_prs' && a.intentId === intentId,
-    )
-    if (!mergeAction) {
-      const row = output.decisions.find((d) => d.intentId === intentId)
-      const detail = row?.detail?.trim() || row?.reason || 'merge_not_authorized'
-      return { ok: false, detail, outcome: 'skipped' }
-    }
-    this.lastTickId = tickId
+  private commitPass(output: QueueReconcileOutput, now: number, control: QueueControlRow): void {
+    this.lastTickId = output.tickId
     this.decisions = output.decisions
     this.nextWakeupAt = output.nextWakeupAt
     persistNewDecisions(this.workspacePath, output, now)
-    this.execute([mergeAction], now)
+    this.execute(output.actions, now)
     this.project(output, control)
-    const relay = this.relayInFlight.get(intentId)
-    if (!relay) {
-      return { ok: false, detail: 'merge_not_started', outcome: 'skipped' }
-    }
-    await relay
-    const meta = getQueueIntentMetaById(intentId)
-    if (meta.mergePhase === 'completed') {
-      return { ok: true, detail: 'merged', outcome: 'merged' }
-    }
-    if (meta.mergePhase === 'handed_back') {
-      return {
-        ok: false,
-        detail: meta.mergeDetail?.trim() || 'merge_handed_back',
-        outcome: 'failed',
-      }
-    }
-    return { ok: false, detail: `merge_phase_${meta.mergePhase}`, outcome: 'skipped' }
   }
 
   // ── Action dispatch ───────────────────────────────────────────────────────
@@ -699,7 +613,10 @@ class QueueController {
   ): Promise<void> {
     return action.kind === 'merge_prs'
       ? runMergePhase(ctx, action, req)
-      : runRelayPhase(ctx, action, req)
+      : runRelayPhase(ctx, action, req).finally(() => {
+          // Relay sessions bypass the interactive turn-settled bus.
+          if (!ctx.signal.aborted) maybeNoteQualifiedQueueSessionStop(this.workspacePath, req.id)
+        })
   }
 
   /**
@@ -821,51 +738,52 @@ export function startWorkflow(
   workspacePath: string,
   hooks: WorkflowHooks,
   now: number,
-): WorkflowStatus {
+): WorkflowStatus | null {
   const control = getQueueControl(workspacePath)
   if (control.state !== 'running') {
-    setQueueControl(workspacePath, {
-      state: 'running',
-      startedAt: control.startedAt ?? now,
-      forceSkipped: control.forceSkipped,
-    })
+    if (
+      !setQueueControl(workspacePath, {
+        state: 'running',
+        startedAt: control.startedAt ?? now,
+        forceSkipped: control.forceSkipped,
+      })
+    )
+      return null
   }
   const c = controllerFor(workspacePath, hooks)
   c.status.startedAt = control.startedAt ?? now
   c.status.state = 'running'
   void c.request()
-  startQueueSchedulingLoop(workspacePath)
   return c.status
 }
 
 /** Stop the queue for a project (aborts the current dev run, returns to idle). */
-export function stopWorkflow(workspacePath: string): WorkflowStatus {
+export function stopWorkflow(workspacePath: string): WorkflowStatus | null {
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
-  stopQueueSchedulingLoop(root)
-  setQueueControl(root, { state: 'idle', startedAt: null, forceSkipped: [] })
+  if (!setQueueControl(root, { state: 'idle', startedAt: null, forceSkipped: [] })) return null
   const c = controllers.get(root)
   if (c) c.stop()
   return getWorkflowStatus(root)
 }
 
 /** Pause the queue: keep all facts and metadata, launch nothing. */
-export function pauseWorkflow(workspacePath: string): WorkflowStatus {
+export function pauseWorkflow(workspacePath: string): WorkflowStatus | null {
   const control = getQueueControl(workspacePath)
   if (control.state === 'idle') return getWorkflowStatus(workspacePath)
-  setQueueControl(workspacePath, { ...control, state: 'paused' })
+  if (!setQueueControl(workspacePath, { ...control, state: 'paused' })) return null
   const c = controllerFor(workspacePath)
+  c.scheduler.pause()
   void c.request()
   return c.status
 }
 
 /** Resume a paused queue. */
-export function resumeWorkflow(workspacePath: string): WorkflowStatus {
+export function resumeWorkflow(workspacePath: string): WorkflowStatus | null {
   const control = getQueueControl(workspacePath)
   if (control.state !== 'paused') return getWorkflowStatus(workspacePath)
-  setQueueControl(workspacePath, { ...control, state: 'running' })
+  if (!setQueueControl(workspacePath, { ...control, state: 'running' })) return null
   const c = controllerFor(workspacePath)
   void c.request()
-  ensureQueueSchedulingLoop(workspacePath)
   return c.status
 }
 
@@ -873,13 +791,14 @@ export function resumeWorkflow(workspacePath: string): WorkflowStatus {
  * Force-skip an intent for THIS queue's selection. It never marks the intent
  * `done` and never satisfies a dependency gate — downstream intents stay blocked.
  */
-export function forceSkipIntent(workspacePath: string, intentId: string, skip: boolean): void {
+export function forceSkipIntent(workspacePath: string, intentId: string, skip: boolean): boolean {
   const control = getQueueControl(workspacePath)
   const next = new Set(control.forceSkipped)
   if (skip) next.add(intentId)
   else next.delete(intentId)
-  setQueueControl(workspacePath, { ...control, forceSkipped: [...next] })
+  if (!setQueueControl(workspacePath, { ...control, forceSkipped: [...next] })) return false
   void controllerFor(workspacePath).request()
+  return true
 }
 
 /** Clear an intent's park mark so the next pass re-evaluates every gate afresh. */
@@ -961,7 +880,9 @@ function maybeNoteQualifiedQueueSessionStop(
   sessionId?: string,
 ): void {
   if (isQualifiedQueueSessionStop(workspacePath, intentId, sessionId)) {
-    noteQualifiedQueueSessionStop(workspacePath)
+    controllers
+      .get(queueWorkspaceRoot(workspacePath) ?? workspacePath)
+      ?.scheduler.noteQualifiedStop()
   }
 }
 
@@ -974,7 +895,6 @@ export function markQueueDirty(workspacePath: string): Promise<void> | undefined
   const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
   const c = controllers.get(root)
   if (!c) return undefined
-  ensureQueueSchedulingLoop(root)
   return c.request()
 }
 
@@ -1021,6 +941,7 @@ export function getQueueDetail(workspacePath: string): QueueDetailView {
     tickId: c?.tickId ?? '',
     nextWakeupAt: c?.wakeupAt ?? null,
     decisions: c?.lastDecisions ?? [],
+    scheduler: c?.scheduler.view ?? null,
   })
 }
 
@@ -1031,18 +952,12 @@ export function getQueueDetail(workspacePath: string): QueueDetailView {
 let tickTimer: ReturnType<typeof setInterval> | null = null
 
 /**
- * Start the fixed-cadence reconcile loop. Every workspace whose queue is running
- * or paused is woken on the same 10s cadence the automation scheduler uses; a
- * pass is idempotent, so an extra wake-up costs nothing but a re-derivation.
+ * Safety pass for lost events. It cannot dispatch or shorten a live sleep.
  */
 export function startQueueTickLoop(tickMs = QUEUE_TICK_MS): void {
   if (tickTimer !== null) return
   tickTimer = setInterval(() => {
     for (const workspacePath of resolveActiveQueueRoots()) {
-      const control = getQueueControl(workspacePath)
-      if (control.state === 'running') {
-        ensureQueueSchedulingLoop(workspacePath)
-      }
       void controllerFor(workspacePath)
         .request()
         .catch((err) => console.error('[c3:queue] tick 失败:', err))
@@ -1054,9 +969,10 @@ export function startQueueTickLoop(tickMs = QUEUE_TICK_MS): void {
 
 /** Stop the reconcile loop (graceful shutdown / tests). */
 export function stopQueueTickLoop(): void {
-  if (tickTimer === null) return
-  clearInterval(tickTimer)
+  if (tickTimer !== null) clearInterval(tickTimer)
   tickTimer = null
+  for (const c of controllers.values()) c.dispose()
+  controllers.clear()
 }
 
 /**
@@ -1072,35 +988,13 @@ export async function reconcileQueuesOnStartup(hooks: WorkflowHooks): Promise<nu
     await controllerFor(workspacePath, hooks)
       .request()
       .catch((err) => console.error(`[c3:queue] 启动对账失败 (${workspacePath}):`, err))
-    ensureQueueSchedulingLoop(workspacePath)
   }
   return workspaces.length
 }
 
-/**
- * Test hook: run one pass, then await every kernel run it started (and any run
- * those starts in turn). Lets a test assert on the settled world rather than on
- * a timer.
- */
-/** Scheduling MCP: one full dispatch pass (no kernel merge). */
-export async function runQueueSchedulingDispatchPass(
-  workspacePath: string,
-): Promise<readonly QueueAction[]> {
-  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
-  const c = controllers.get(root)
-  if (!c) return []
-  return c.runSchedulingDispatchPass()
-}
-
-/** Scheduling MCP: merge one intent when workspace auto-merge is on. */
-export async function runQueueSchedulingMerge(
-  workspacePath: string,
-  intentId: string,
-): Promise<{ ok: boolean; detail: string; outcome?: 'merged' | 'failed' | 'skipped' }> {
-  const root = queueWorkspaceRoot(workspacePath) ?? workspacePath
-  const c = controllers.get(root)
-  if (!c) return { ok: false, detail: 'queue_not_active' }
-  return c.runSchedulingMerge(intentId)
+export function requestQueueCheck(workspace: string, rebuild: boolean): boolean {
+  const c = controllers.get(queueWorkspaceRoot(workspace) ?? workspace)
+  return c?.scheduler.checkNow(rebuild) ?? false
 }
 
 export async function settleQueueForTests(workspacePath: string): Promise<void> {
@@ -1126,7 +1020,4 @@ export async function dispatchQueueForTests(workspacePath: string): Promise<void
 /** Test hook: drop every controller and stop the loop. */
 export function resetWorkflowForTests(): void {
   stopQueueTickLoop()
-  for (const c of controllers.values()) c.dispose()
-  controllers.clear()
-  resetQueueSchedulingForTests()
 }

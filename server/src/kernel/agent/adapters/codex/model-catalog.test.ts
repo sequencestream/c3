@@ -48,7 +48,7 @@ describe('writeModelCatalogFile', () => {
       expect(entry.display_name).toBe('deepseek-v4-flash')
       expect(entry.context_window).toBe(65536)
       expect(entry.max_output_tokens).toBe(8192)
-      // The serde-required scaffold that lets codex 0.173.0 parse the entry.
+      // Required by the CLI's catalog parser.
       expect(entry.shell_type).toBe('shell_command')
       expect(entry.visibility).toBe('list')
       expect(entry.supported_in_api).toBe(true)
@@ -69,7 +69,7 @@ describe('writeModelCatalogFile', () => {
     try {
       const entry = readEntry(handle)
       const efforts = entry.supported_reasoning_levels.map((l) => l.effort)
-      for (const level of ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']) {
+      for (const level of ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']) {
         expect(efforts).toContain(level)
       }
     } finally {

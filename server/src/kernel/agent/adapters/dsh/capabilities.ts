@@ -26,8 +26,8 @@ export const dshCapabilities: AdapterCapabilities = {
   },
 }
 
-/** DSH package + SDK versions this adapter is written against (Issue #506). */
-export const DSH_SUPPORTED_PACKAGE_VERSION = '0.2.2-rc.1'
+/** The managed CLI must match both SDK packages. */
+export const DSH_SUPPORTED_PACKAGE_VERSION = '0.2.2-rc.5'
 
 /** Minimum Node.js major.minor for the `dsh` CLI (`engines.node` on @deepseek-ai/dsh). */
 export const DSH_MIN_NODE = { major: 24, minor: 9 } as const

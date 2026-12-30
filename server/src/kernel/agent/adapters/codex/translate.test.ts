@@ -91,7 +91,7 @@ describe('itemToBlock', () => {
       arguments: { url: 'x' },
       result: { content: [{ type: 'text', text: 'ok' }], structured_content: null },
       status: 'completed',
-    } as ThreadItem
+    }
     expect(itemToBlock(item)).toMatchObject({
       type: 'tool_use',
       id: 'm1',
@@ -106,6 +106,30 @@ describe('itemToBlock', () => {
     expect(itemToBlock(item)).toMatchObject({ type: 'text', text: 'rate limited', id: 'e1' })
   })
 
+  it('keeps the message phase and warning severity out of the text', () => {
+    expect(
+      itemToBlock({ id: 'a', type: 'agent_message', text: 'hello', phase: 'final_answer' }),
+    ).toMatchObject({ text: 'hello', vendorExtra: { phase: 'final_answer' } })
+    expect(
+      itemToBlock({ id: 'e', type: 'error', message: 'slow', severity: 'warning' }),
+    ).toMatchObject({ text: 'slow', vendorExtra: { severity: 'warning' } })
+  })
+
+  it('keeps search updates keyed by item id when the CLI supplies a separate call id', () => {
+    const search = { id: 'item_0', type: 'web_search', query: 'test' } as const
+    expect(itemToBlock(search)).toMatchObject({ id: 'item_0', vendorExtra: { callId: 'item_0' } })
+    expect(itemToBlock({ ...search, call_id: 'search_1' })).toMatchObject({
+      id: 'item_0',
+      vendorExtra: { callId: 'search_1' },
+    })
+  })
+
+  it('does not turn a standalone output, hook or background notification into another call', () => {
+    expect(itemToBlock({ id: 'o', type: 'function_call_output', name: 'read' })).toBeNull()
+    expect(itemToBlock({ id: 'h', type: 'hook_prompt' })).toBeNull()
+    expect(itemToBlock({ id: 's', type: 'sub_agent_activity', kind: 'completed' })).toBeNull()
+  })
+
   it('returns null for a todo_list (no canonical analogue)', () => {
     const item: ThreadItem = {
       id: 't1',
@@ -117,6 +141,46 @@ describe('itemToBlock', () => {
 })
 
 describe('itemToCanonical preApproved stamping', () => {
+  it('shows a generic tool attempt without inventing an outcome', () => {
+    const msg = itemToCanonical({ id: 't', type: 'tool_call', tool: 'read' }, 'sid', 1)
+    expect(msg?.preApproved).toBe(true)
+    expect(msg?.blocks).toEqual([{ type: 'tool_use', id: 't', name: 'read', input: {} }])
+  })
+
+  it('uses one block for a collaboration call and its result', () => {
+    const start: ThreadItem = {
+      type: 'collab_tool_call',
+      id: 'i',
+      tool: 'spawn_agent',
+      sender_thread_id: 'parent',
+      receiver_thread_ids: ['child'],
+      prompt: 'check',
+      agents_states: {},
+      status: 'in_progress',
+    }
+    const msg = itemToCanonical(start, 'parent', 1)
+    expect(msg?.preApproved).toBe(true)
+    expect(msg?.blocks[0]).toMatchObject({
+      id: 'i',
+      name: 'spawn_agent',
+      input: { prompt: 'check' },
+    })
+    expect(msg?.blocks[0]).not.toHaveProperty('result')
+    expect(
+      itemToBlock({
+        ...start,
+        status: 'completed',
+        agents_states: { child: { status: 'completed', message: 'ok' } },
+      }),
+    ).toMatchObject({ id: 'i', result: { content: 'child: completed\nok', isError: false } })
+    for (const status of ['interrupted', 'failed'] as const) {
+      expect(itemToBlock({ ...start, status })).toMatchObject({
+        id: 'i',
+        result: { content: status, isError: true },
+      })
+    }
+  })
+
   it('stamps preApproved on a tool item (Codex auto-allows via launch-time gate)', () => {
     const item: ThreadItem = {
       id: 'c1',

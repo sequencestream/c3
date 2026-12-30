@@ -8,10 +8,12 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { VendorId } from '../adapters/types.js'
+import { DSH_SUPPORTED_PACKAGE_VERSION as dshVersion } from '../adapters/dsh/capabilities.js'
 import {
   HOST_BINARIES,
   vendorCompatibilityLabel,
@@ -214,16 +216,24 @@ describe('npm package selection', () => {
     })
   })
 
+  it('keeps the managed dsh pin and install hint aligned with both installed SDK packages', () => {
+    const load = createRequire(import.meta.url)
+    expect(load('@deepseek-ai/dsh-sdk-client/package.json').version).toBe(dshVersion)
+    expect(load('@deepseek-ai/dsh-sdk-protocol/package.json').version).toBe(dshVersion)
+    expect(vendorCompatibilityLabel('dsh')).toBe(dshVersion)
+    expect(HOST_BINARIES.dsh?.installHint).toContain(`@deepseek-ai/dsh@${dshVersion}`)
+  })
+
   it('selects the exact dsh pre-release even when latest is a newer stable version', () => {
     expect(
       selectNpmVersion('dsh', {
         'dist-tags': { latest: '0.3.0' },
         versions: {
-          '0.2.2-rc.1': { version: '0.2.2-rc.1', dist: { tarball: 't', integrity: 'i' } },
+          [dshVersion]: { version: dshVersion, dist: { tarball: 't', integrity: 'i' } },
           '0.3.0': { version: '0.3.0', dist: { tarball: 't', integrity: 'i' } },
         },
       }),
-    ).toEqual({ version: '0.2.2-rc.1', sourceTag: 'exact' })
+    ).toEqual({ version: dshVersion, sourceTag: 'exact' })
   })
 
   it('rejects a dsh packument that does not publish the pinned pre-release', () => {
@@ -234,7 +244,7 @@ describe('npm package selection', () => {
           '0.3.0': { version: '0.3.0', dist: { tarball: 't', integrity: 'i' } },
         },
       }),
-    ).toThrow(/no dsh npm version satisfies 0\.2\.2-rc\.1/)
+    ).toThrow(`no dsh npm version satisfies ${dshVersion}`)
   })
 
   it('keeps Claude on the newest stable release when latest is a pre-release', () => {
@@ -357,13 +367,24 @@ describe('syncManagedVendorCli failure recovery', () => {
   })
 
   it('installs dsh peer dependencies that the boot package imports', async () => {
+    writeManifest({
+      version: 1,
+      vendors: {
+        dsh: {
+          vendor: 'dsh',
+          source: 'managed',
+          compatibleRange: '0.2.2-rc.1',
+          versionHistory: [],
+        },
+      },
+    })
     const tarball = Buffer.from('dsh tarball')
     const integrity = `sha512-${createHash('sha512').update(tarball).digest('base64')}`
     const packument = {
-      'dist-tags': { latest: '0.2.2-rc.1' },
+      'dist-tags': { latest: dshVersion },
       versions: {
-        '0.2.2-rc.1': {
-          version: '0.2.2-rc.1',
+        [dshVersion]: {
+          version: dshVersion,
           dist: { tarball: 'https://registry.example/dsh.tgz', integrity },
         },
       },
@@ -385,7 +406,7 @@ describe('syncManagedVendorCli failure recovery', () => {
         const pkg = join(dest, 'package')
         mkdirSync(pkg, { recursive: true })
         writeFileSync(join(pkg, 'package.json'), '{"bin":{"dsh":"lib/bin.js"}}', 'utf-8')
-        fakeBin(join(pkg, 'lib', 'bin.js'), '0.2.2-rc.1')
+        fakeBin(join(pkg, 'lib', 'bin.js'), dshVersion)
       },
     })
 
@@ -393,7 +414,9 @@ describe('syncManagedVendorCli failure recovery', () => {
       omitPeerDependencies: false,
     })
     expect(result.source).toBe('managed')
-    expect(result.version).toBe('0.2.2-rc.1')
+    expect(result.version).toBe(dshVersion)
+    const state = JSON.parse(readFileSync(vendorManifestPath(dir), 'utf8'))
+    expect(state.vendors.dsh.compatibleRange).toBe(dshVersion)
   })
 
   it('stages a native executable and its sibling files on Windows', async () => {

@@ -234,13 +234,13 @@ Cursor agent 与其他真实 agent 走同一套选择、绑定与冻结规则:�
 
 ## DSH 能力边界（实验性）
 
-DSH（DeepSeek Harness）与 Claude / Codex / Cursor 落在同一套 driver / 审批桥 / 会话存储上([ADR 0011](../../architecture/adr/0011-vendor-neutral-agent-abstraction.md))。宿主为 `dsh --profile sdk` 子进程,stdio 换行分隔 JSON-RPC;运行前提、版本锁定与实测记录见 [deepseek-harness-c3-feasibility](../../architecture/deepseek-harness-c3-feasibility.md) 与 Issue #506。
+DSH（DeepSeek Harness）与其他厂商共用[驱动、审批桥和会话存储契约](../../architecture/adr/0011-vendor-neutral-agent-abstraction.md)。运行环境与托管版本约束见 [DeepSeek Harness 适配边界](../../architecture/deepseek-harness-c3-feasibility.md)。
 
 ### 相对 Claude / Codex
 
-- **托管分发。** c3 可钉选 `@deepseek-ai/dsh@0.2.2-rc.1` 并与 `dsh` 可执行解析联用;此外要求 **Node ≥ 24.9**,不满足时以 `node-engine-incompatible` 明示,不单报 CLI 缺失。
-- **每轮子进程 + JSON-RPC。** 中止无线上 cancel,`stop_run` 收敛为关闭客户端/终结子进程(整轮),不能向存活进程硬塞下一 turn。
-- **逐工具审批。** 初始化启用 `approvalRequests`,`approval/request` 经审批桥接到 permission-gateway;允许、拒绝与中止时令待定请求为 `cancelled`。
+- **运行前提。** 宿主 Node.js 缺失或版本不兼容时，c3 单独提示运行环境问题，与 CLI 缺失区分。
+- **整轮停止。** 每轮使用独立子进程。停止时关闭客户端并回收进程，下一轮通过会话标识恢复上下文。
+- **逐工具审批。** 权限网关对每次请求单独裁决。允许只对本次调用生效，中止时取消待定审批。
 - **不能做 team lead。** 无流式推入,不能担任团队组织者;上游 subagent/team 事件不进转录映射。
 - **无进程内 MCP。** c3 工具经统一回环 HTTP MCP,不为 DSH 另开通道。
 - **会话生命周期。** `resume` 为完整能力。`list` / `read` 为部分:只覆盖 c3 为该工作区准备的持久化目录,不含操作者自己的交互式家目录。`read` 回放其中已落盘的用户消息、助手正文,以及成对的工具调用与结果;运行时注入的上下文不进入回放。列表标题优先用厂商已接受的总结名;没有总结名时用第一条用户消息。`rename` / `delete` 为无。

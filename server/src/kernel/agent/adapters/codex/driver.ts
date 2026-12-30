@@ -126,7 +126,7 @@ export function codexCliSupportsTrust(cliVersion: string | undefined): boolean {
 /** Codex constructor options the driver threads through (a neutral subset). */
 export interface CodexFactoryOptions {
   codexPathOverride?: string
-  /** Semver of the host `codex` binary this run will execute (gates `--trust`). */
+  /** Semver of the host `codex` binary this run will execute. */
   codexCliVersion?: string
   baseUrl?: string
   apiKey?: string
@@ -359,6 +359,9 @@ function codexExecArgs(
   imagePaths: string[] = [],
 ): string[] {
   const args = ['exec', '--experimental-json']
+  const supportsNewExecFlags =
+    options.codexCliVersion !== undefined &&
+    compareVersions(options.codexCliVersion, '0.180.0') >= 0
   for (const override of serializeConfigOverrides(options.config)) {
     args.push('--config', override)
   }
@@ -376,10 +379,9 @@ function codexExecArgs(
   }
   if (threadOptions?.skipGitRepoCheck) args.push('--skip-git-repo-check')
   if (threadOptions?.modelReasoningEffort) {
-    args.push(
-      '--config',
-      `model_reasoning_effort=${toTomlValue(threadOptions.modelReasoningEffort)}`,
-    )
+    const effort = threadOptions.modelReasoningEffort
+    if (supportsNewExecFlags) args.push('--effort', effort)
+    else args.push('--config', `model_reasoning_effort=${toTomlValue(effort)}`)
   }
   if (threadOptions?.networkAccessEnabled !== undefined) {
     args.push(
@@ -387,15 +389,28 @@ function codexExecArgs(
       `sandbox_workspace_write.network_access=${threadOptions.networkAccessEnabled}`,
     )
   }
-  if (threadOptions?.webSearchMode) {
-    args.push('--config', `web_search=${toTomlValue(threadOptions.webSearchMode)}`)
-  } else if (threadOptions?.webSearchEnabled === true) {
-    args.push('--config', 'web_search="live"')
-  } else if (threadOptions?.webSearchEnabled === false) {
-    args.push('--config', 'web_search="disabled"')
+  const search =
+    threadOptions?.webSearchMode ??
+    (threadOptions?.webSearchEnabled === undefined
+      ? undefined
+      : threadOptions.webSearchEnabled
+        ? 'live'
+        : 'disabled')
+  if (search) {
+    if (supportsNewExecFlags) args.push('--web-search', search)
+    else args.push('--config', `web_search=${toTomlValue(search)}`)
   }
   if (threadOptions?.approvalPolicy) {
     args.push('--config', `approval_policy=${toTomlValue(threadOptions.approvalPolicy)}`)
+    // Keep non-interactive requests fail-closed. Eligible workspace-write
+    // sessions otherwise default to automatic review, including on resume.
+    if (
+      supportsNewExecFlags &&
+      threadOptions.sandboxMode === 'workspace-write' &&
+      threadOptions.approvalPolicy === 'on-request'
+    ) {
+      args.push('--approvals-reviewer', 'user')
+    }
   }
   if (threadId) args.push('resume', threadId)
   return args
@@ -1067,8 +1082,7 @@ export class CodexDriver implements AgentDriver {
         // `features.js_repl=false` is the root switch: no code-execution sandbox for
         // the model to route save_intents through.
         features: { ...asConfigObject(codexOptions.config?.features), js_repl: false },
-        // `tools.web_search=false` is the new `[tools]`-table form; the old top-level
-        // `web_search="disabled"` rides via threadOptions (codexExecArgs) below.
+        // Disable the tool as well as the search mode selected below.
         tools: { ...asConfigObject(codexOptions.config?.tools), web_search: false },
       }
     }
@@ -1145,8 +1159,7 @@ export class CodexDriver implements AgentDriver {
       ...(opts.networkAccess !== undefined ? { networkAccessEnabled: opts.networkAccess } : {}),
       // Direct-call runs force web search OFF (see the shutdown block above) even though
       // run-via-driver passes `webSearch: true` for every interactive run — this
-      // emits the old-format `web_search="disabled"` and overrides the `"live"` the
-      // flag would otherwise produce. Other runs keep the live web-search tool.
+      // overrides the live search mode that flag would otherwise select.
       ...(directCallRun
         ? { webSearchEnabled: false }
         : opts.webSearch

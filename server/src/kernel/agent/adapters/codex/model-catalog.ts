@@ -14,14 +14,8 @@
  * optional capability fields into the minimal legal catalog entry and writes it
  * to a per-run temp location, mirroring image-files' write/cleanup pair.
  *
- * VERSION GATE (0.173.0): the required scaffold-field set below is the
- * serde-required snapshot of codex's catalog entry, discovered by
- * feeding partial entries to the locked binary and reading the `missing field`
- * errors until one parsed, and re-verified against 0.173.0 (the entry below
- * parses; fields added since 0.147.0 all carry defaults). A Codex upgrade may
- * add/rename required fields — re-run that drill against the locked binary
- * when upgrading. A parse failure surfaces as an explicit Codex startup error,
- * never silent degradation.
+ * Verify the scaffold with the locked CLI's `codex debug models` when
+ * upgrading. A missing required field prevents the whole turn from starting.
  *
  * Non-goal: persistence. The file lives only for the run; {@link cleanupModelCatalogFile}
  * runs in the driver's `finally` (success, error, or abort) so nothing leaks.
@@ -32,14 +26,19 @@ import { join } from 'node:path'
 
 /**
  * The reasoning-effort set to declare. Mirrors the bundled catalog's
- * union across models (verified via `codex debug models`, re-checked on 0.173.0
- * — the union is unchanged): every level codex can
+ * union across models (verified via `codex debug models` on 0.180.0): every level codex can
  * request (`model_reasoning_effort`) must be present for the model. c3's driver
  * never sets an effort, so this is forward-safety, not a runtime knob.
  */
-const SUPPORTED_REASONING_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'].map(
-  (effort) => ({ effort, description: effort }),
-)
+const SUPPORTED_REASONING_LEVELS = [
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+  'persistent',
+].map((effort) => ({ effort, description: effort }))
 
 /**
  * Conservative default for the catalog entry's `truncation_policy.limit` when no

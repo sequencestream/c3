@@ -34,7 +34,7 @@ CLI 不提供关闭流式的开关（Responses 请求固定带 `stream`，其 pr
 
 ## 整轮审批
 
-Codex 不具备逐工具审批。门控落在启动时的整轮策略上，回合内审批桥不触发。Claude 才有逐工具回路，见 [claude-agent-sdk-guide.md](claude-agent-sdk-guide.md) 与 [permission-gateway](../domains/core/permission-gateway.md)。
+Codex 的门控落在启动时的整轮策略上，回合内审批桥不触发。工作区可写且按需审批时，新会话和续跑都保留人工裁决要求。非交互执行无法取得人工答复时，CLI 拒绝该请求，不能因厂商默认策略变化而转交自动审查。见[权限网关](../domains/core/permission-gateway.md)。
 
 ## 流式输入与 team lead
 

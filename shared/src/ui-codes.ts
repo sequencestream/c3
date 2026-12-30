@@ -472,6 +472,7 @@ export const UI_ERROR_CODES = {
   'dashboard.gateSaveFailed': { key: 'error.dashboard.gateSaveFailed' },
   // automation queue (deterministic scheduling kernel)
   // A per-intent queue control arrived without the intent it applies to.
+  'queue.checkUnavailable': { key: 'error.queue.checkUnavailable' },
   'queue.intentRequired': { key: 'error.queue.intentRequired' },
   // Unpark was asked for an intent that is not parked.
   'queue.notParked': { key: 'error.queue.notParked' },

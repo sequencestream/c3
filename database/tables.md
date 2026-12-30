@@ -6,7 +6,7 @@
 
 所有工作区关联统一使用 `workspace_name`，其值引用 `workspaces.name`；绝对路径只保存在注册表并用于文件系统操作。迁移 `039-workspace-name-identity.sql` 由配置 store 在单事务内把历史 workspace UUID 和各业务表路径映射为名称。
 
-> `~/.c3/c3.db` 是单实例本地文件。共 **54** 张表，**13** 个模块(见下方一览)。
+> `~/.c3/c3.db` 是单实例本地文件。共 **55** 张表，**13** 个模块(见下方一览)。
 
 ## 基础设施
 
@@ -75,6 +75,7 @@
 | 52  | config       | `model_provider_speed_test_requests` | [config/model_provider_speed_test_requests.sql](config/model_provider_speed_test_requests.sql) | `server/src/features/settings/speed-test/store.ts`          | 测速逐请求样本明细 (只增, run_id+sequence 主键)               |
 | 53  | intents      | `spec_metrics`                       | [intents/spec_metrics.sql](intents/spec_metrics.sql)                                           | `server/src/features/intents/spec-metrics-store.ts`         | 规格质量度量 (只读分析器告警 + 对照基线聚合)                  |
 | 54  | config       | `provider_model_caches`              | [config/provider_model_caches.sql](config/provider_model_caches.sql)                           | `server/src/features/settings/provider-model-cache.ts`      | 提供方上游模型清单缓存 (一 provider 一行, 抓取→缓存→内置兜底) |
+| 55  | queue        | `queue_scheduler_round`              | [queue/queue_scheduler_round.sql](queue/queue_scheduler_round.sql)                             | `server/src/features/intents/queue-scheduler-store.ts`      | 调度回合、执行认领与唤醒计划                                  |
 
 ## 模块说明
 
@@ -89,6 +90,8 @@ Schema 版本: 28。v27→v28 新增 `provider_model_caches` 表 (提供方上�
 跨域基础设施表。`schema_migrations` (`id` 主键 + `applied_at`) 记录已完成的一次性**数据**迁移，一条标记 = 一次已完成的迁移。它回答列/表存在性检查回答不了的问题——「表已建好，但它的回填做完了吗」；迁移的数据写入与其标记必须放在同一事务内，回滚才能把标记一并带走。刻意不启用 `PRAGMA user_version` 作为判定依据：那是各 store 共享的单一整数，启用即要求全局串行编号。各 store 自己的 `user_version` 版本戳保持原样，不参与此判定。
 
 ### queue
+
+`queue_workspace_state.scheduler_id` 标识一次启动到停止的调度会话。`queue_scheduler_round` 按会话与轮次记录触发、c3 会话绑定、执行认领、结束摘要及下一次唤醒。工作区至多一个未结束回合。只保留最近 2000 轮，不存转录、提示词或工具令牌。
 
 自动化队列的确定性调度内核持久化域 (2026-07-31)。纯调度逻辑在 `server/src/kernel/queue/`
 (不 import features/transport)；本模块只承担「事实之外那一点点必须持久化的状态」。
@@ -123,7 +126,7 @@ tick 继续对账。
 幂等清理。意图被永久删除时 `queue_intent_state` / `queue_decision_log` 会被清理，本表不清理
 ——观测的是已经发生的事实，留到滚动过期为止。数据只在本机，不外传、不导出。
 
-Schema 版本: 3。纯新增，不改动任何既有表。历史意图没有 `queue_intent_state` 行时按「零次失败、
+Schema 版本: 4。v3→v4 增加调度会话身份及回合记录，见迁移 `migrate/2026/12/30/062` 和 `063`。原工作区首次恢复时分配调度身份，保留启停状态和跳过列表。历史意图没有 `queue_intent_state` 行时按「零次失败、
 未 park、无退避/无冷却、无认领/无凭据」解释，无需回填；决策日志从上线时刻开始记录 (详见迁移记录
 `migrate/2026/07/31/026`)。v1→v2 新增 `funnel_event` (`id`、`workspace_name`、`intent_id`、
 `stage`、`reason_code`、`at` 六列 + 三个索引)。不回填 `queue_decision_log`：它限量保留，无法

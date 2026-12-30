@@ -22,6 +22,10 @@ export function installQueueActions(ctx: AppCtx): void {
   }
 
   ctx.refreshQueueDetail = refresh
+  ctx.loadSchedulerTranscript = () => {
+    if (!intentsProject.value) return
+    send({ type: 'get_scheduler_transcript', workspaceName: intentsProject.value })
+  }
 
   ctx.openQueuePage = (): void => {
     queuePageOpen.value = true
@@ -30,6 +34,7 @@ export function installQueueActions(ctx: AppCtx): void {
 
   ctx.closeQueuePage = (): void => {
     queuePageOpen.value = false
+    ctx.schedulerTranscript.value = null
   }
 
   ctx.queueControl = (action: QueueControlAction, intentId?: string): void => {

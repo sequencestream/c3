@@ -115,6 +115,15 @@ function statusOf(): string | undefined {
 }
 
 describe('automation dispatcher — viewer runtime (claude)', () => {
+  it('resumes the requested Claude conversation', async () => {
+    const query = vi.fn(() => emptyGen())
+    queryImpl.fn = query
+    await execute(claudeAutomation(), 'scheduler', () => {}, undefined, { resumeSessionId: SID })
+    expect(query).toHaveBeenCalledWith(
+      expect.objectContaining({ options: expect.objectContaining({ resume: SID }) }),
+    )
+  })
+
   it('registers a runtime, broadcasts running mid-run, settles idle on success', async () => {
     queryImpl.fn = () =>
       (async function* () {

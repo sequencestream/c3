@@ -1,5 +1,5 @@
 /**
- * The automation-side entry the queue's PR review / fix relay launches through.
+ * Unattended queue turns: scheduling at the workspace root and review/fix in worktrees.
  *
  * A relay phase is an unattended agent turn, so it reuses the automation
  * dispatcher wholesale — the vendor launch path, the wall-clock guard, the
@@ -58,6 +58,8 @@ export interface RelaySessionSpec {
    * elsewhere, in which case a fresh one is minted here.
    */
   executionId?: string
+  resumeSessionId?: string
+  signal?: AbortSignal
   /**
    * Scheduler MCP bind for this relay turn. The dispatcher disposes it on driver
    * terminal paths; the queue scheduling round also disposes in its own `finally`
@@ -79,7 +81,12 @@ export interface RelaySessionOutcome {
 }
 
 /** The execution mode a relay phase runs under, per vendor shape. */
-function relayMode(): ModeToken {
+function relayMode(spec: RelaySessionSpec): ModeToken {
+  if (spec.c3McpBinding) {
+    if (spec.vendor === 'codex') return 'read-only'
+    if (spec.vendor === 'cursor') return 'plan'
+    return 'default'
+  }
   return 'bypassPermissions'
 }
 
@@ -109,7 +116,7 @@ export async function runRelaySession(spec: RelaySessionSpec): Promise<RelaySess
     metadata: {},
     runningSessionId: null,
     status: 'active',
-    mode: relayMode(),
+    mode: relayMode(spec),
     toolAllowlist: [...spec.toolAllowlist],
     toolDenylist: [],
     vendor: spec.vendor,
@@ -139,6 +146,8 @@ export async function runRelaySession(spec: RelaySessionSpec): Promise<RelaySess
       undefined,
       {
         cwd: spec.cwd,
+        resumeSessionId: spec.resumeSessionId,
+        signal: spec.signal,
         sessionProjection: spec.projection,
         ...(spec.c3McpBinding ? { c3McpBinding: spec.c3McpBinding } : {}),
       },

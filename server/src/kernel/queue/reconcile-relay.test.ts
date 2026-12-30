@@ -668,6 +668,24 @@ describe('hygiene decision alignment — directed merge', () => {
 // ---------------------------------------------------------------------------
 
 describe('the auto-merge trigger', () => {
+  it('only merges the submitted target even if a different candidate is now first', () => {
+    const intents = ['a', 'b'].map((id, i) =>
+      relayIntent({
+        id,
+        createdAt: i + 1,
+        reviewStatus: 'approved',
+        reviewSessionId: 'rev-' + id,
+        mergeAuthorized: true,
+      }),
+    )
+    const out = reconcileQueue(input({ intents, requestedMergeIntentId: 'b' }))
+    expect(mergeAction(out, 'a')).toBeNull()
+    expect(mergeAction(out, 'b')).toMatchObject({ intentId: 'b' })
+    const stale = reconcileQueue(
+      input({ intents: intents.slice(0, 1), requestedMergeIntentId: 'b' }),
+    )
+    expect(stale.actions.some((a) => a.kind === 'merge_prs')).toBe(false)
+  })
   it('a valid credential turns an approved review into a merge action', () => {
     const out = reconcileQueue(
       input({

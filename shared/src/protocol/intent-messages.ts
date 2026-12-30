@@ -7,6 +7,7 @@
  * `@ccc/shared/protocol` surface.
  */
 
+import type { TranscriptItem } from './session.js'
 import type {
   CreateIntentBase,
   CreatePrStage,
@@ -465,6 +466,16 @@ export type ClientStartWorkflow = { type: 'start_workflow'; workspaceName: strin
 export type ClientStopWorkflow = { type: 'stop_workflow'; workspaceName: string }
 
 /** Read the queue's per-intent detail (blocking reason, next wake-up, last decision). */
+export type ClientGetSchedulerTranscript = {
+  type: 'get_scheduler_transcript'
+  workspaceName: string
+}
+export type ServerSchedulerTranscript = {
+  type: 'scheduler_transcript'
+  workspaceName: string
+  sessionId: string | null
+  items: TranscriptItem[]
+}
 export type ClientGetQueueDetail = { type: 'get_queue_detail'; workspaceName: string }
 
 /**

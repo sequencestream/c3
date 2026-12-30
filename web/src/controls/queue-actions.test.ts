@@ -63,6 +63,7 @@ function makeCtx(opts: { project?: string | null } = {}) {
       intentsProject.value ? (queueDetail.value[intentsProject.value] ?? null) : null,
     ),
     queuePageOpen: ref(false),
+    schedulerTranscript: ref(null),
     createPrProgress: ref(null),
     linkIntentPrPending: ref(false),
     failLinkIntentPr: vi.fn(),
@@ -196,4 +197,29 @@ describe('queue_detail 推送 — 解除成功后的唯一真相', () => {
     // 解除 park ≠ 立刻开跑:仍未解决的硬闸门照旧挡着它。
     expect(item?.blockedReason).toBe('blocked_dependency')
   })
+})
+
+it('只接受当前工作区、当前调度会话的回放，关闭后丢弃迟到回复', () => {
+  const { ctx, send } = makeCtx()
+  ctx.openQueuePage()
+  ctx.handleMessage({
+    type: 'queue_detail',
+    detail: { ...detail([]), schedulingSessionId: 'bound' },
+  })
+  ctx.loadSchedulerTranscript()
+  expect(sent(send).at(-1)).toEqual({ type: 'get_scheduler_transcript', workspaceName: WS })
+  const reply = {
+    type: 'scheduler_transcript' as const,
+    workspaceName: WS,
+    sessionId: 'bound',
+    items: [],
+  }
+  ctx.handleMessage({ ...reply, workspaceName: 'another' })
+  ctx.handleMessage({ ...reply, sessionId: 'old' })
+  expect(ctx.schedulerTranscript.value).toBeNull()
+  ctx.handleMessage(reply)
+  expect(ctx.schedulerTranscript.value).toEqual(reply)
+  ctx.closeQueuePage()
+  ctx.handleMessage(reply)
+  expect(ctx.schedulerTranscript.value).toBeNull()
 })

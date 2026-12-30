@@ -364,3 +364,82 @@ describe('Queue 到点刷新', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 })
+
+describe('调度会话', () => {
+  function scheduled(): QueueDetail {
+    return {
+      ...detail([item()]),
+      nextWakeupAt: NOW + 65_000,
+      nextSchedulerRoundAt: NOW + 32_000,
+      schedulingSessionId: 'bound',
+      scheduler: {
+        id: 'scheduler-123',
+        phase: 'sleeping',
+        rounds: [
+          {
+            roundNo: 8,
+            startedAt: NOW - 10_000,
+            finishedAt: NOW - 500,
+            trigger: 'manual',
+            agentSessionId: 'bound',
+            outcome: 'agent',
+            summary: 'Wait for review',
+            nextCheckAt: NOW + 32_000,
+            wakeReason: 'early',
+          },
+        ],
+      },
+    }
+  }
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+  })
+  afterEach(() => vi.useRealTimers())
+
+  it('区分调度休眠与条目退避，到点只刷新投影，显式唤醒才发控制', async () => {
+    const w = mount(Queue, { props: { detail: scheduled() } })
+    expect(w.get('[data-testid="scheduler-deadline"] .queue-countdown').text()).toContain('32')
+    expect(countdowns(w)[0]).toContain('1:05')
+    await w.get('[data-testid="queue-refresh"]').trigger('click')
+    await vi.advanceTimersByTimeAsync(32_000)
+    expect(w.emitted('refresh')).toHaveLength(2)
+    expect(w.emitted('control')).toBeUndefined()
+    await w.get('[data-testid="queue-check"]').trigger('click')
+    expect(w.emitted('control')).toEqual([['check_now']])
+    w.unmount()
+  })
+
+  it('按需只读回放，重建与停止都需要确认', async () => {
+    const w = mount(Queue, { props: { detail: scheduled() } })
+    await w.get('[data-testid="queue-tab-history"]').trigger('click')
+    expect(w.get('[data-testid="scheduler-round"]').text()).toContain('Wait for review')
+    expect(w.emitted('load-session')).toBeUndefined()
+    await w.get('[data-testid="queue-tab-session"]').trigger('click')
+    expect(w.emitted('load-session')).toHaveLength(1)
+    expect(w.get('[data-testid="queue-agent-id"]').attributes('title')).toBe('bound')
+    expect(w.find('textarea').exists()).toBe(false)
+    await w.get('[data-testid="queue-rebuild"]').trigger('click')
+    expect(w.emitted('control')).toBeUndefined()
+    w.getComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm')
+    expect(w.emitted('control')).toEqual([['rebuild_scheduler']])
+    await w.get('[data-testid="queue-stop"]').trigger('click')
+    expect(w.emitted('stop')).toBeUndefined()
+    w.getComponent({ name: 'ConfirmDialog' }).vm.$emit('confirm')
+    expect(w.emitted('stop')).toHaveLength(1)
+    w.unmount()
+  })
+
+  it.each(['standby', 'checking', 'paused', 'dispatching', 'starting'] as const)(
+    '%s 禁止重入',
+    async (phase) => {
+      const data = scheduled()
+      data.scheduler!.phase = phase
+      data.nextSchedulerRoundAt = null
+      const w = mount(Queue, { props: { detail: data } })
+      expect(w.get('[data-testid="queue-check"]').attributes('disabled')).toBeDefined()
+      expect(w.find('[data-testid="scheduler-deadline"]').exists()).toBe(false)
+      w.unmount()
+    },
+  )
+})

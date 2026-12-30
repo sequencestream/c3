@@ -202,6 +202,23 @@ afterEach(() => {
 })
 
 describe('cursor automation — execution path', () => {
+  it('resumes the requested chat and waits for driver cleanup', async () => {
+    let done!: () => void
+    const settled = new Promise<void>((r) => {
+      done = r
+    })
+    cursor.start = () => Promise.resolve({ ...(successfulRun() as object), settled })
+    const finished = vi.fn()
+    const run = execute(cursorAutomation(), 'scheduler', () => {}, undefined, {
+      resumeSessionId: SID,
+    }).then(finished)
+    await vi.waitFor(() => expect(cursor.lastStart?.resume).toBe(SID))
+    expect(finished).not.toHaveBeenCalled()
+    done()
+    await run
+    expect(finished).toHaveBeenCalledTimes(1)
+  })
+
   it('runs on the cursor driver and records the session id, output and success', async () => {
     const updates = await run(cursorAutomation())
 

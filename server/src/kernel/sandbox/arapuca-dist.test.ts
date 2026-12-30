@@ -10,8 +10,7 @@
  * wrong-version `current` are all "absent") and the single-flight background
  * task (one download per process, no unhandled rejection).
  *
- * Everything runs against a temp managed root with an injected downloader — no
- * network, no real archive.
+ * Everything runs against a temp managed root with fake downloads and archives.
  *
  * @module
  */
@@ -19,6 +18,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   existsSync,
   mkdirSync,
@@ -147,6 +147,37 @@ describe('artifactForHost', () => {
 // ─── installArapuca: success ─────────────────────────────────────────────────
 
 describe('installArapuca — verified success', () => {
+  it.skipIf(process.platform === 'win32')(
+    'leaves timers responsive during a slow curl fallback',
+    async () => {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('proxy required')))
+      vi.stubEnv('PATH', c3Home)
+      try {
+        writeFileSync(
+          join(c3Home, 'curl'),
+          `#!/bin/sh
+while [ "$#" -gt 0 ] && [ "$1" != "-o" ]; do shift; done
+/bin/sleep 0.2
+printf '%s' '${PAYLOAD}' > "$2"
+`,
+          { mode: 0o755 },
+        )
+        const order: string[] = []
+        await Promise.all([
+          installArapuca({ root, artifact: art, extract: okExtract }).then(() =>
+            order.push('installed'),
+          ),
+          delay(10).then(() => order.push('deadline')),
+        ])
+        expect(order).toEqual(['deadline', 'installed'])
+        expect(resolveManagedArapuca({ root, artifact: art })).not.toBeNull()
+      } finally {
+        vi.unstubAllGlobals()
+        vi.unstubAllEnvs()
+      }
+    },
+  )
+
   it('installs into <version>/ and switches current only after full verification', async () => {
     const bin = await installArapuca({
       root,

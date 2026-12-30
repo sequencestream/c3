@@ -328,25 +328,7 @@ export function createBroadcasts(deps: BroadcastsDeps): Broadcasts {
     const proj = resolve(workspacePath)
     const workspaceName = pathToName(proj)
     if (!workspaceName) return
-    const detail = getQueueDetail(proj)
-    const byId = new Map(listIntents(proj).map((r) => [r.id, r]))
-    broadcaster.toAll({
-      type: 'queue_detail',
-      detail: {
-        workspaceName,
-        state: detail.state,
-        tickId: detail.tickId,
-        nextWakeupAt: detail.nextWakeupAt,
-        items: detail.items.map((item) => {
-          const req = byId.get(item.intentId)
-          return {
-            ...item,
-            status: req?.status ?? 'todo',
-            priority: req?.priority ?? 'P2',
-          }
-        }),
-      },
-    })
+    broadcaster.toAll({ type: 'queue_detail', detail: { workspaceName, ...getQueueDetail(proj) } })
   }
 
   // Push a project's refreshed wait-user-involve todo snapshot. The frame

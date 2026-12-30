@@ -87,10 +87,13 @@ vi.mock('./queue-store.js', () => {
 })
 
 vi.mock('./queue-scheduler.js', () => ({
-  startQueueSchedulingLoop: vi.fn(),
-  stopQueueSchedulingLoop: vi.fn(),
-  ensureQueueSchedulingLoop: vi.fn(),
-  resetQueueSchedulingForTests: vi.fn(),
+  QueueSchedulerSession: class {
+    sync = vi.fn()
+    stop = vi.fn()
+    pause = vi.fn()
+    dispose = vi.fn()
+    noteQualifiedStop = vi.fn()
+  },
 }))
 
 vi.mock('../../kernel/config/index.js', () => ({
@@ -149,7 +152,7 @@ vi.mock('../sessions/session-metadata-store.js', () => ({
   deleteByVendorId: vi.fn(),
   updateRealRowTitle: vi.fn(),
   upsertBoundRow: vi.fn(),
-  upsertPendingRow: vi.fn(),
+  upsertPendingRow: vi.fn(() => true),
 }))
 
 vi.mock('../../sessions.js', () => ({
@@ -271,6 +274,7 @@ import { commitAndPush, createForgePr, gitDiffStat, gitRecentLog } from '../../g
 import { JudgeUnavailableError, judgeCompletion } from './judge.js'
 import { runCheckpointConsensus } from './checkpoint-consensus.js'
 import { ensureRuntime, getRuntime } from '../../runs.js'
+import { upsertPendingRow } from '../sessions/session-metadata-store.js'
 import { buildDevSpecNote, SDD_WORK_SESSION_INSTRUCT } from './dev-prompt.js'
 import {
   getQueueIntentMetaById,
@@ -421,8 +425,32 @@ describe('queue dev actions — branch-mode git alignment', () => {
     expect(runDevTurn).toHaveBeenCalledTimes(1)
     const launchedId = runDevTurn.mock.calls[0][0].sessionId as string
     expect(launchedId.startsWith(PENDING_SESSION_PREFIX)).toBe(true)
+    expect(upsertPendingRow).toHaveBeenCalledWith(
+      expect.objectContaining({
+        pendingId: launchedId,
+        workspacePath: proj,
+        vendor: 'claude',
+        agentId: 'work-1',
+        ownerKind: 'intent',
+        ownerId: intent.id,
+      }),
+    )
     const rt = vi.mocked(ensureRuntime).mock.results.at(-1)?.value as { effectiveCwd?: string }
     expect(rt.effectiveCwd).toBe(proj)
+  })
+
+  it('does not launch through the system default when the pending work binding fails', async () => {
+    const proj = '/test/no-binding'
+    const intent = makeIntent({ id: 'X', status: 'todo' })
+    vi.mocked(listIntents).mockReturnValue([intent])
+    vi.mocked(getIntent).mockReturnValue(intent)
+    vi.mocked(getGitBranchMode).mockReturnValue('current-branch')
+    vi.mocked(upsertPendingRow).mockReturnValueOnce(false)
+    const { hooks, runDevTurn } = makeHooks()
+    startWorkflow(proj, hooks, 1)
+    await flush(proj)
+    expect(upsertPendingRow).toHaveBeenCalledOnce()
+    expect(runDevTurn).not.toHaveBeenCalled()
   })
 
   it('worktree: 全新启动 createWorktree 以意图基准分支作基底,effectiveCwd=worktree', async () => {

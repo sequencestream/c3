@@ -1,10 +1,11 @@
 /**
  * Queue scheduling persistence over the shared {@link Db} (c3.db).
  *
- * Owns three small tables:
+ * Owns the queue tables:
  *  - `queue_workspace_state` — whether a workspace's queue is running/paused and
  *    which intents the user force-skipped, so a restart resumes what the user
  *    actually asked for instead of silently going idle.
+ *  - `queue_scheduler_round` — durable session binding, claim, result and wake-up.
  *  - `queue_intent_state` — the ONLY per-intent scheduling state that survives a
  *    restart: consecutive failures, backoff deadline, park flag + reason, and the
  *    self-excitation cooldown. Everything else (run phase, current session, gate
@@ -13,10 +14,8 @@
  *    why. Deliberately NOT the automation `automation_execution_logs` table: that
  *    one is metered per automation execution, a different granularity.
  *
- * Degradation: an unavailable db degrades reads to defaults and turns writes into
- * reported no-ops. An in-memory mirror keeps the CURRENT process correct even
- * when writes fail, so a db outage can never relax a gate or replay a launch; the
- * durable copy catches up on the next successful write.
+ * Workspace control changes take effect only after a successful write.
+ * Per-intent gates keep an in-memory mirror when a metadata write fails.
  */
 import { randomUUID } from 'node:crypto'
 import { workspaceNameFor } from '../../state.js'
@@ -42,8 +41,30 @@ CREATE TABLE IF NOT EXISTS queue_workspace_state (
   state          TEXT NOT NULL,
   started_at     INTEGER,
   force_skipped  TEXT NOT NULL DEFAULT '[]',
-  updated_at     INTEGER NOT NULL
+  updated_at     INTEGER NOT NULL,
+  scheduler_id   TEXT
 );
+-- 调度会话连续回合的执行认领、会话绑定与下次唤醒计划。时间单位为 epoch ms。
+CREATE TABLE IF NOT EXISTS queue_scheduler_round (
+  scheduler_id     TEXT NOT NULL,
+  round_no         INTEGER NOT NULL,
+  workspace_name   TEXT NOT NULL,
+  agent_session_id TEXT,
+  trigger          TEXT NOT NULL,
+  started_at       INTEGER NOT NULL,
+  claimed_at       INTEGER,
+  finished_at      INTEGER,
+  outcome          TEXT,
+  summary          TEXT,
+  next_check_at    INTEGER,
+  wake_reason      TEXT,
+  PRIMARY KEY (scheduler_id, round_no)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_queue_scheduler_open
+  ON queue_scheduler_round(workspace_name) WHERE finished_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_queue_scheduler_recent
+  ON queue_scheduler_round(workspace_name, started_at DESC);
+
 CREATE TABLE IF NOT EXISTS queue_intent_state (
   intent_id      TEXT PRIMARY KEY,
   workspace_name TEXT NOT NULL,
@@ -114,9 +135,22 @@ function db(): Db | null {
   if (!d) return null
   if (!schemaReady) {
     d.exec(SCHEMA)
+    if (
+      !d
+        .all<{ name: string }>('PRAGMA table_info(queue_workspace_state)')
+        .some((c) => c.name === 'scheduler_id')
+    ) {
+      d.exec('ALTER TABLE queue_workspace_state ADD COLUMN scheduler_id TEXT')
+    }
     ensureMergeColumns(d)
     schemaReady = true
   }
+  return d
+}
+
+export function queueSchedulerDb(): Db {
+  const d = db()
+  if (!d) throw new Error('queue store unavailable')
   return d
 }
 
@@ -186,24 +220,27 @@ export function getQueueControl(workspacePath: string): QueueControlRow {
 /** Persist a workspace's queue control state. Returns false when the db refused. */
 export function setQueueControl(workspacePath: string, next: QueueControlRow): boolean {
   const key = workspaceKey(workspacePath)
-  controlMirror.set(key, { ...next, forceSkipped: [...next.forceSkipped] })
   const d = db()
   if (!d) return false
   try {
     d.run(
-      `INSERT INTO queue_workspace_state (workspace_name, state, started_at, force_skipped, updated_at)
-       VALUES (?,?,?,?,?)
+      `INSERT INTO queue_workspace_state (workspace_name, state, started_at, force_skipped, updated_at, scheduler_id)
+       VALUES (?,?,?,?,?,?)
        ON CONFLICT(workspace_name) DO UPDATE SET
          state=excluded.state,
          started_at=excluded.started_at,
          force_skipped=excluded.force_skipped,
-         updated_at=excluded.updated_at`,
+         updated_at=excluded.updated_at,
+         scheduler_id=CASE WHEN excluded.state='idle' THEN NULL
+           ELSE COALESCE(queue_workspace_state.scheduler_id,excluded.scheduler_id) END`,
       key,
       next.state,
       next.startedAt,
       JSON.stringify(next.forceSkipped),
       Date.now(),
+      next.state === 'idle' ? null : randomUUID(),
     )
+    controlMirror.set(key, { ...next, forceSkipped: [...next.forceSkipped] })
     return true
   } catch (err) {
     console.error('[c3:queue] 队列控制状态写入失败:', err)

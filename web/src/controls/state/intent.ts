@@ -150,6 +150,11 @@ export function buildIntentSlice(
   )
   /** Whether the intents view is showing the queue page instead of the list. */
   const queuePageOpen = ref(false)
+  const schedulerTranscript = ref<{
+    workspaceName: string
+    sessionId: string | null
+    items: TranscriptItem[]
+  } | null>(null)
 
   // ---- Intent session list (middle column) ----
   const intentSessions = ref<Record<string, IntentSessionInfo[]>>({})
@@ -369,6 +374,7 @@ export function buildIntentSlice(
     queueDetail,
     currentQueueDetail,
     queuePageOpen,
+    schedulerTranscript,
     intentSessions,
     currentIntentSessions,
     intentSessionRunStates,

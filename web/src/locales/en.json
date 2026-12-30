@@ -2941,7 +2941,8 @@
     "queue": {
       "intentRequired": "This queue action needs an intent.",
       "notParked": "That intent is not parked.",
-      "overrideNotApplicable": "There is no automatic verdict to override for that intent."
+      "overrideNotApplicable": "There is no automatic verdict to override for that intent.",
+      "checkUnavailable": "The scheduler is busy, paused or has no pending work."
     },
     "mcpApiKey": {
       "unknown": "This API key no longer exists (id {id}).",
@@ -3787,9 +3788,9 @@
       },
       "queueSchedulerInterval": {
         "title": {
-          "label": "Intent queue scheduling interval"
+          "label": "Scheduler check interval"
         },
-        "hint": "After each scheduling agent round ends while the queue is still running and has tracked intents, wait this long before the next round. The first round after you start the queue runs immediately. Default 1 minute. Changing this does not reschedule a countdown that is already in progress — the new value applies from the next wait after a round ends.",
+        "hint": "The first check is immediate. The same session sleeps for up to this interval (default 1 minute). A plan or work completion can wake it earlier. Changes apply to the next sleep.",
         "field": {
           "label": "Scheduling interval"
         },
@@ -4344,7 +4345,7 @@
     "title": "Automation queue",
     "refresh": "Refresh",
     "empty": "No automation candidates. Turn on the automation flag on an intent to queue it.",
-    "note": "The queue reconciles on a fixed tick. Every manual action here maps to exactly one kernel action and is still checked against every hard gate — permission, spec approval, dependencies, concurrency, continuation budget and a successful commit/push.",
+    "note": "Pausing lets ongoing work continue. Manual checks respect dependency, spec, permission and concurrency gates.",
     "state": {
       "idle": "Stopped",
       "running": "Running",
@@ -4352,12 +4353,12 @@
       "awaiting_gate": "Waiting on the concurrency gate",
       "developing": "Developing",
       "fixing": "Fixing lint",
-      "done": "Finished",
+      "done": "Queue drained",
       "error": "Error"
     },
     "nextWakeup": {
-      "label": "Next wake-up",
-      "nextTick": "Next tick"
+      "label": "Next check",
+      "nextTick": "—"
     },
     "countdown": {
       "minutesSeconds": "({minutes}:{seconds} left)",
@@ -4370,7 +4371,7 @@
     "field": {
       "blocked": "Blocked by",
       "position": "No.{position} in queue",
-      "nextWakeup": "Next wake-up",
+      "nextWakeup": "Earliest retry",
       "lastDecision": "Last decision",
       "attempts": "Attempts",
       "attemptsValue": "{attempts} failed / {backoffs} backoffs",
@@ -4429,6 +4430,48 @@
       "pr_merging": "Merging the intent's active PRs",
       "pr_merge_failed": "PR merge failed — handed back to a human",
       "pr_merge_unconfirmed": "PR merge unconfirmed — handing back to a human"
+    },
+    "scheduler": {
+      "agent": "Agent chat {id}",
+      "items": "Intents",
+      "history": "Scheduling history",
+      "session": "Scheduler session",
+      "check": "Check now",
+      "early": "Check moved up after a work session ended",
+      "round": "Round {n}",
+      "empty": "No checks yet",
+      "readonly": "Read-only agent history. Use queue controls to manage scheduling.",
+      "unbound": "An agent session will be created when there is work to dispatch.",
+      "rebuild": "Rebuild session",
+      "rebuildHint": "Keep the queue and scheduling history and use a fresh agent session on the next turn.",
+      "stopHint": "End the scheduler session and cancel active queue development tasks.",
+      "phase": {
+        "starting": "Starting",
+        "checking": "Checking",
+        "dispatching": "Dispatching",
+        "sleeping": "Sleeping",
+        "standby": "On standby",
+        "paused": "Paused",
+        "recovering": "Recovering",
+        "stopped": "Stopped"
+      },
+      "trigger": {
+        "start": "Started",
+        "resume": "Resumed",
+        "manual": "Manual check",
+        "queued": "New work",
+        "deadline": "Scheduled wake",
+        "early": "Early wake",
+        "recovery": "Recovery",
+        "rebuild": "Session rebuilt"
+      },
+      "outcome": {
+        "agent": "Agent check",
+        "local": "Local check, no model call",
+        "fallback": "Agent or plan unavailable, kernel fallback",
+        "interrupted": "Interrupted",
+        "failed": "Check failed, recovery pending"
+      }
     }
   },
   "logs": {

@@ -11,6 +11,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fakeIntentPrs } from './intent-pr-fixture.js'
+import type { SchedulingSnapshot } from './queue-scheduler-tools.js'
 import type { Intent } from '@ccc/shared/protocol'
 
 // ---- Mocks (must be before imports) ----
@@ -90,11 +91,20 @@ vi.mock('./queue-store.js', () => {
   }
 })
 
+const registerScheduler = vi.hoisted(() =>
+  vi.fn<(host: { inspect(): SchedulingSnapshot }) => void>(),
+)
 vi.mock('./queue-scheduler.js', () => ({
-  startQueueSchedulingLoop: vi.fn(),
-  stopQueueSchedulingLoop: vi.fn(),
-  ensureQueueSchedulingLoop: vi.fn(),
-  resetQueueSchedulingForTests: vi.fn(),
+  QueueSchedulerSession: class {
+    constructor(_workspace: string, host: { inspect(): SchedulingSnapshot }) {
+      registerScheduler(host)
+    }
+    sync = vi.fn()
+    stop = vi.fn()
+    pause = vi.fn()
+    dispose = vi.fn()
+    noteQualifiedStop = vi.fn()
+  },
 }))
 
 vi.mock('../../kernel/config/index.js', () => ({
@@ -108,6 +118,7 @@ vi.mock('../../kernel/config/index.js', () => ({
   getSpecReviewRequired: vi.fn(() => true),
   getSpecMachineApprovalEnabled: vi.fn(() => false),
   getAutomationConcurrency: vi.fn(() => 2),
+  getQueueSchedulerRoundMs: vi.fn(() => 60_000),
   getQueueAutoMergeEnabled: vi.fn(() => false),
 }))
 
@@ -141,7 +152,7 @@ vi.mock('../../kernel/agent-config/index.js', () => ({
   resolveSessionVendor: vi.fn(),
   setSessionAgent: vi.fn(),
   tryResolveAgentTarget: vi.fn(() => ({ ok: false, groupRef: '' })),
-  tryResolveRoleAgentTarget: vi.fn(() => ({ ok: false, groupRef: '' })),
+  tryResolveRoleAgentTarget: vi.fn(() => agentTarget('default-agent')),
 }))
 
 vi.mock('../../kernel/agent/vendor-runtime.js', () => ({
@@ -152,7 +163,7 @@ vi.mock('../sessions/session-metadata-store.js', () => ({
   deleteByVendorId: vi.fn(),
   updateRealRowTitle: vi.fn(),
   upsertBoundRow: vi.fn(),
-  upsertPendingRow: vi.fn(),
+  upsertPendingRow: vi.fn(() => true),
 }))
 
 vi.mock('../../kernel/agent/process/launcher.js', () => ({
@@ -1029,9 +1040,8 @@ describe('automation controller — in-flight run ownership', () => {
 
     startWorkflow(proj, hooks, 1)
     // Hygiene tick alone no longer launches; the scheduling dispatch pass does.
-    await markQueueDirty(proj)
-    const { runQueueSchedulingDispatchPass } = await import('./workflow.js')
-    await runQueueSchedulingDispatchPass(proj)
+    await (await import('./workflow.js')).markQueueDirty(proj)
+    await dispatchQueueForTests(proj)
 
     expect(isIntentDrivenByWorkflow(proj, 'D')).toBe(true)
     expect(isQualifiedQueueSessionStop(proj, 'D')).toBe(true)
@@ -1098,11 +1108,26 @@ describe('queue driver — hygiene vs dispatch records', () => {
     vi.mocked(getRuntime).mockReturnValue(undefined)
   })
 
+  it('only advertises gate deadlines as retry hints in the scheduling snapshot', () => {
+    startWorkflow(proj, hooksBag(), 1)
+    const [host] = registerScheduler.mock.calls[0]
+    expect(host.inspect()).toMatchObject({
+      actions: [{ kind: 'launch', intentId: 'A' }],
+      intervalSeconds: 60,
+      nextRetryInSeconds: null,
+    })
+    putQueueIntentMeta(proj, {
+      ...getQueueIntentMetaById('A'),
+      cooldownUntil: Date.now() + 10_000,
+    })
+    expect(host.inspect()).toMatchObject({ actions: [], nextRetryInSeconds: 10 })
+  })
+
   it('hygiene tick, dispatch pass, and queue detail share aligned decisions', async () => {
     const hooks = hooksBag()
     startWorkflow(proj, hooks, 1)
     vi.mocked(hooks.runDevTurn).mockClear()
-    await markQueueDirty(proj)
+    await (await import('./workflow.js')).markQueueDirty(proj)
 
     expect(hooks.runDevTurn).not.toHaveBeenCalled()
     const hygieneRow = listQueueDecisions(proj).find((d) => d.intentId === 'A')
@@ -1115,8 +1140,7 @@ describe('queue driver — hygiene vs dispatch records', () => {
     )
     expect(hygieneDetail.state).toBe('running')
 
-    const { runQueueSchedulingDispatchPass } = await import('./workflow.js')
-    await runQueueSchedulingDispatchPass(proj)
+    await dispatchQueueForTests(proj)
     expect(hooks.runDevTurn).toHaveBeenCalled()
     const dispatchRow = listQueueDecisions(proj).find(
       (d) => d.intentId === 'A' && d.blockedGate === 'selected',
@@ -1177,14 +1201,14 @@ describe('queue driver — manual control', () => {
     expect(getWorkflowStatus(proj).state).toBe('paused')
   })
 
-  it('resume restarts the scheduling loop', async () => {
-    const sched = await import('./queue-scheduler.js')
-    vi.mocked(sched.ensureQueueSchedulingLoop).mockClear()
+  it('resume makes the queue eligible again', async () => {
     const hooks = hooksBag()
     startWorkflow(proj, hooks, 1)
     pauseWorkflow(proj)
     resumeWorkflow(proj)
-    expect(sched.ensureQueueSchedulingLoop).toHaveBeenCalledWith(proj)
+    await (await import('./workflow.js')).markQueueDirty(proj)
+    expect((await import('./queue-store.js')).getQueueControl(proj).state).toBe('running')
+    expect(getWorkflowStatus(proj).state).not.toBe('paused')
   })
 
   it('force-skip removes an intent from selection without completing it', async () => {

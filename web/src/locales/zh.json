@@ -2941,7 +2941,8 @@
     "queue": {
       "intentRequired": "该队列操作需要指定意图。",
       "notParked": "该意图当前未处于 park 状态。",
-      "overrideNotApplicable": "该意图当前没有可覆盖的自动判定。"
+      "overrideNotApplicable": "该意图当前没有可覆盖的自动判定。",
+      "checkUnavailable": "队列正在检查、已暂停或没有待调度的工作。"
     },
     "mcpApiKey": {
       "unknown": "该 API key 已不存在(id {id})。",
@@ -3787,9 +3788,9 @@
       },
       "queueSchedulerInterval": {
         "title": {
-          "label": "意图队列调度间隔"
+          "label": "调度会话检查间隔"
         },
-        "hint": "队列仍在运行且有待跟踪意图时,每轮调度 Agent 结束后等待此时长再开下一轮;启动队列后首轮立即执行。默认 1 分钟。修改设置不会重算已在进行的倒计时,新值从下一轮结束后的等待起生效。",
+        "hint": "首轮立即执行，之后在同一会话中休眠和唤醒。这里设置最长等待时间（默认 1 分钟）。工作结束或调度计划可提前唤醒。修改仅对下一次休眠生效。",
         "field": {
           "label": "调度间隔"
         },
@@ -4344,7 +4345,7 @@
     "title": "自动化队列",
     "refresh": "刷新",
     "empty": "没有自动化候选意图。在意图上打开自动化开关即可入队。",
-    "note": "队列按固定 tick 对账。这里的每个人工动作都只对应一个内核动作,且仍要通过全部硬闸门——权限、spec 批准、依赖、并发、续跑预算与提交推送成功。",
+    "note": "暂停保留在途工作。立即检查仍需满足依赖、规格、权限与并发限制。",
     "state": {
       "idle": "已停止",
       "running": "运行中",
@@ -4352,12 +4353,12 @@
       "awaiting_gate": "等待并发闸门",
       "developing": "开发中",
       "fixing": "修复 lint 中",
-      "done": "已完成",
+      "done": "队列已清空",
       "error": "出错"
     },
     "nextWakeup": {
-      "label": "下次唤醒",
-      "nextTick": "下一次 tick"
+      "label": "下次检查",
+      "nextTick": "—"
     },
     "countdown": {
       "minutesSeconds": "(剩余 {minutes}:{seconds})",
@@ -4370,7 +4371,7 @@
     "field": {
       "blocked": "阻塞原因",
       "position": "队列第 {position} 位",
-      "nextWakeup": "下次唤醒",
+      "nextWakeup": "最早重试时间",
       "lastDecision": "最近一次决策",
       "attempts": "尝试次数",
       "attemptsValue": "失败 {attempts} 次 / 退避 {backoffs} 次",
@@ -4429,6 +4430,48 @@
       "pr_merging": "正在合并本意图的活跃 PR",
       "pr_merge_failed": "PR 合并失败,已交回人工处理",
       "pr_merge_unconfirmed": "PR 合并结果未确认,交回人工处理"
+    },
+    "scheduler": {
+      "agent": "Agent 对话 {id}",
+      "items": "队列意图",
+      "history": "调度记录",
+      "session": "调度会话",
+      "check": "立即检查",
+      "early": "工作会话结束，已提前安排检查",
+      "round": "第 {n} 轮",
+      "empty": "尚无调度记录",
+      "readonly": "Agent 会话只读，自动调度由队列控制。",
+      "unbound": "尚未绑定 Agent，出现可派发工作时将自动创建会话。",
+      "rebuild": "重建调度会话",
+      "rebuildHint": "保留队列和调度记录，下一次使用新的 Agent 会话。",
+      "stopHint": "将结束当前调度会话并中止队列正在执行的开发任务。",
+      "phase": {
+        "starting": "启动中",
+        "checking": "检查中",
+        "dispatching": "派发中",
+        "sleeping": "休眠中",
+        "standby": "待命中",
+        "paused": "已暂停",
+        "recovering": "恢复中",
+        "stopped": "已停止"
+      },
+      "trigger": {
+        "start": "启动队列",
+        "resume": "恢复队列",
+        "manual": "手动检查",
+        "queued": "新意图加入",
+        "deadline": "定时唤醒",
+        "early": "提前唤醒",
+        "recovery": "恢复检查",
+        "rebuild": "重建会话"
+      },
+      "outcome": {
+        "agent": "Agent 调度",
+        "local": "本地检查，未调用模型",
+        "fallback": "Agent 不可用或计划不完整，已由内核检查",
+        "interrupted": "已中断",
+        "failed": "检查失败，等待恢复"
+      }
     }
   },
   "logs": {

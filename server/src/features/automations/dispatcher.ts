@@ -107,7 +107,7 @@ export type UpdateLogFn = (id: string, patch: Record<string, unknown>) => void
 /**
  * Per-execution overrides an INTERNAL caller may supply. Nothing here is
  * reachable from a saved automation, an event payload or a model: the queue's PR
- * review / fix relay and the merge handoff construct them server-side.
+ * scheduler, review / fix relay and merge handoff construct them server-side.
  *
  * `cwd` is the one override with teeth. A saved automation always runs at the
  * workspace root; the relay must run inside the intent's OWN worktree, because
@@ -116,17 +116,15 @@ export type UpdateLogFn = (id: string, patch: Record<string, unknown>) => void
  * handling all stay bound to the original project.
  */
 export interface ExecuteOverrides {
+  resumeSessionId?: string
+  signal?: AbortSignal
   /** Vendor working directory for this execution; default = the workspace root. */
   cwd?: string
   /** Replace the saved prompt for THIS execution only; the record is untouched. */
   promptOverride?: string
   /**
-   * Declares that THIS execution is not a saved automation's run, and supplies the
-   * session projection it must leave behind. The queue's PR review / fix relay is
-   * the only user: a relay turn is a real session belonging to the intent, not an
-   * automation execution, and letting the default write `sessionKind='automation'`
-   * / `ownerKind='automation'` would both mislabel it and hide it from the intent's
-   * own session list. A saved automation omits this and is unchanged.
+   * Queue-owned turns supply their own projection: a workspace tool session
+   * for the scheduler, or an intent-owned work session for review and fixes.
    */
   sessionProjection?: RelaySessionProjection
   /**
@@ -238,7 +236,25 @@ export async function execute(
   if (automation.type === 'command') {
     await executeCommand(automation, executionLogId, updateLog)
   } else {
-    await executeLlmPrompt(automation, executionLogId, updateLog, triggerEvent, overrides)
+    const abortController = new AbortController()
+    const cancel = () => abortController.abort()
+    overrides?.signal?.throwIfAborted()
+    overrides?.signal?.addEventListener('abort', cancel, { once: true })
+    const timeoutTimer = setTimeout(cancel, maxWallClockMsFor(automation))
+    timeoutTimer.unref()
+    try {
+      await executeLlmPrompt(
+        automation,
+        executionLogId,
+        updateLog,
+        abortController,
+        triggerEvent,
+        overrides,
+      )
+    } finally {
+      clearTimeout(timeoutTimer)
+      overrides?.signal?.removeEventListener('abort', cancel)
+    }
   }
 }
 
@@ -679,6 +695,7 @@ async function executeLlmPrompt(
   automation: Automation,
   logId: string,
   updateLog: UpdateLogFn,
+  abortController: AbortController,
   triggerEvent?: GenericEvent,
   overrides?: ExecuteOverrides,
 ): Promise<void> {
@@ -726,23 +743,15 @@ async function executeLlmPrompt(
 
   console.log(`[c3:automations] (${SESSION_KIND}) llm run ${automation.id} @ ${effectiveCwd}`)
 
-  const maxWallClockMs = maxWallClockMsFor(automation)
   const outputSchema: Record<string, unknown> | undefined =
     config.outputSchema && typeof config.outputSchema === 'object'
       ? (config.outputSchema as Record<string, unknown>)
       : undefined
 
-  const abortController = new AbortController()
-  const timeoutTimer = setTimeout(() => {
-    abortController.abort()
-  }, maxWallClockMs)
-  timeoutTimer.unref()
-
   const launchAgent = automation.agentId
     ? loadSettings().agents.find((agent) => agent.id === automation.agentId)
     : undefined
   if (!launchAgent || launchAgent.enabled === false || launchAgent.vendor !== automation.vendor) {
-    clearTimeout(timeoutTimer)
     updateLog(logId, {
       finishedAt: Date.now(),
       status: 'failed',
@@ -760,7 +769,6 @@ async function executeLlmPrompt(
   try {
     launchOverrides = launchForAgent(launchAgent)
   } catch (err) {
-    clearTimeout(timeoutTimer)
     if (isModelProviderPausedError(err)) {
       updateLog(logId, {
         finishedAt: Date.now(),
@@ -779,7 +787,6 @@ async function executeLlmPrompt(
   // from, so an offer the dispatcher would refuse cannot be made. A record that
   // reached the store by import or a hand-edit still lands here and hard-fails.
   if (!vendorSupportsAutomation(automation.vendor)) {
-    clearTimeout(timeoutTimer)
     updateLog(logId, {
       finishedAt: Date.now(),
       status: 'failed',
@@ -799,8 +806,8 @@ async function executeLlmPrompt(
       effectiveCwd,
       overrides?.sessionProjection,
       overrides?.c3McpBinding,
+      overrides?.resumeSessionId,
     )
-    clearTimeout(timeoutTimer)
     return
   }
 
@@ -815,8 +822,8 @@ async function executeLlmPrompt(
       effectiveCwd,
       overrides?.sessionProjection,
       overrides?.c3McpBinding,
+      overrides?.resumeSessionId,
     )
-    clearTimeout(timeoutTimer)
     return
   }
 
@@ -832,18 +839,31 @@ async function executeLlmPrompt(
   const workspaceMcpConfig = getWorkspaceMcpConfig(
     resolveRegisteredWorkspaceRoot(automation.workspaceName)!,
   )
-  const frozenTools = freezeTools(
-    automation.toolAllowlist ?? [],
-    automation.toolDenylist ?? [],
-    workspaceMcpConfig,
-  )
-  const permissionHandler = createPermissionHandler(
-    automation.id,
-    resolveRegisteredWorkspaceRoot(automation.workspaceName)!,
-    frozenTools,
-    automation.vendor,
-    automation.mode,
-  )
+  // Scheduling uses a private route. These four tools have no entry in the
+  // public automation catalog, and must never be enabled by a saved task.
+  const schedulerTools = overrides?.c3McpBinding?.servers.c3?.enabledTools
+  const permissionHandler: CanUseTool = overrides?.c3McpBinding
+    ? async (name) => {
+        const allowed =
+          schedulerTools?.some((tool) => name === `mcp__c3__${tool}`) &&
+          automation.toolAllowlist?.includes(name) &&
+          !automation.toolDenylist?.includes(name) &&
+          !workspaceMcpConfig.denylist?.includes(name)
+        return allowed
+          ? { behavior: 'allow' }
+          : { behavior: 'deny', message: 'outside scheduler scope' }
+      }
+    : createPermissionHandler(
+        automation.id,
+        resolveRegisteredWorkspaceRoot(automation.workspaceName)!,
+        freezeTools(
+          automation.toolAllowlist ?? [],
+          automation.toolDenylist ?? [],
+          workspaceMcpConfig,
+        ),
+        automation.vendor,
+        automation.mode,
+      )
 
   // The c3 MCP server is opt-in: only an explicit c3 entry in this automation's
   // allowlist mounts it. Templates can preselect these entries; an empty
@@ -863,9 +883,11 @@ async function executeLlmPrompt(
           metadata: automation.metadata,
         })
       : null
-  const mcpServers = c3Binding
-    ? { ...workspaceMcpConfig.mcpServers, ...remoteMcpToClaudeConfig(c3Binding.servers) }
-    : workspaceMcpConfig.mcpServers
+  const mcpServers = overrides?.c3McpBinding
+    ? remoteMcpToClaudeConfig(overrides.c3McpBinding.servers)
+    : c3Binding
+      ? { ...workspaceMcpConfig.mcpServers, ...remoteMcpToClaudeConfig(c3Binding.servers) }
+      : workspaceMcpConfig.mcpServers
   const hasMcpServers = Object.keys(mcpServers).length > 0
 
   // The real agent session, bound once the first SDK message carries a `session_id`;
@@ -891,7 +913,10 @@ async function executeLlmPrompt(
       prompt,
       options: {
         cwd: effectiveCwd,
-        settingSources: ['user', 'project'],
+        // Only the scheduler's short-lived MCP binding may propose a plan.
+        settingSources: overrides?.c3McpBinding ? [] : ['user', 'project'],
+        ...(overrides?.c3McpBinding ? { tools: [], strictMcpConfig: true } : {}),
+        ...(overrides?.resumeSessionId ? { resume: overrides.resumeSessionId } : {}),
         systemPrompt: { type: 'preset', preset: 'claude_code' },
         disallowedTools: [],
         permissionMode: claudeModeForAutomation(automation.mode),
@@ -945,8 +970,6 @@ async function executeLlmPrompt(
       if (m.type === 'result') break
     }
 
-    clearTimeout(timeoutTimer)
-
     const now = Date.now()
     const output = text.trim()
     const wasAborted = abortController.signal.aborted
@@ -981,7 +1004,6 @@ async function executeLlmPrompt(
       output,
     })
   } catch (err) {
-    clearTimeout(timeoutTimer)
     const now = Date.now()
     const message = err instanceof Error ? err.message : String(err)
     // A user stop / wall-clock abort surfaces to the viewer as a clean `complete`
@@ -1078,8 +1100,10 @@ async function runAutomationViaDriver(
   const wireEmitter = new WireEmitter((event) => viewer.push(event))
   let settleReason: 'complete' | 'error' = 'complete'
   let settleError: string | undefined
+  let run: AgentRun | undefined
   try {
-    const run = await start()
+    abortController.signal.throwIfAborted()
+    run = await start()
     const sessionId = await run.sessionId()
     if (sessionId) {
       bindAutomationSession(automation, sessionId, projection)
@@ -1119,6 +1143,7 @@ async function runAutomationViaDriver(
       error: message,
     })
   } finally {
+    if (run?.settled) await run.settled.catch(() => {})
     settleAutomationRuntime(runningSessionId, settleReason, settleError)
     // Dispose the per-execution c3 MCP token so the tools cannot be called after
     // this execution ends (idempotent; no-op when c3 was not selected).
@@ -1136,6 +1161,7 @@ async function executeCodexLlmPrompt(
   cwd: string,
   projection?: RelaySessionProjection,
   c3McpOverride?: ExecuteOverrides['c3McpBinding'],
+  resumeSessionId?: string,
 ): Promise<void> {
   const policy: CodexPolicy =
     typeof automation.mode === 'object'
@@ -1152,7 +1178,9 @@ async function executeCodexLlmPrompt(
   // Bridge the host `gh` keyring credential into the codex sandbox as `GH_TOKEN`
   // so PR review/comment/merge shell commands authenticate; network access stays
   // orthogonal, governed by this automation's sandbox/toolAllowlist settings.
-  const driverEnvOverrides = await resolveVendorCredentialEnv('codex', envOverrides)
+  const driverEnvOverrides = c3McpOverride
+    ? envOverrides
+    : await resolveVendorCredentialEnv('codex', envOverrides)
   // Network access is the `network-access` pseudo-entry in the tool allowlist. It
   // only makes sense for the `workspace-write` sandbox (a `read-only` sandbox is
   // network-denied unconditionally), so gate on both. When unselected / read-only,
@@ -1166,6 +1194,7 @@ async function executeCodexLlmPrompt(
   // route only makes the tools visible.
   const c3Binding = bindAutomationC3Mcp(automation, logId, c3McpOverride ?? undefined)
   const startOptions: DriverStartOptions = {
+    ...(resumeSessionId ? { resume: resumeSessionId } : {}),
     prompt,
     cwd,
     signal: abortController.signal,
@@ -1230,6 +1259,7 @@ async function executeCursorLlmPrompt(
   cwd: string,
   projection?: RelaySessionProjection,
   c3McpOverride?: ExecuteOverrides['c3McpBinding'],
+  resumeSessionId?: string,
 ): Promise<void> {
   if (!resolveVendorCli('cursor')) {
     updateLog(logId, {
@@ -1250,6 +1280,7 @@ async function executeCursorLlmPrompt(
     : envOverrides
   const c3Binding = bindAutomationC3Mcp(automation, logId, c3McpOverride ?? undefined)
   const startOptions: DriverStartOptions = {
+    ...(resumeSessionId ? { resume: resumeSessionId } : {}),
     prompt,
     cwd,
     signal: abortController.signal,

@@ -108,6 +108,7 @@ import type { RelayPhase } from './relay-occupancy.js'
 import {
   forceSkipIntent,
   getQueueDetail,
+  requestQueueCheck,
   getWorkflowHooks,
   getWorkflowStatus,
   overrideIntentDecision,
@@ -118,6 +119,7 @@ import {
   stopWorkflow,
   unparkIntent,
 } from './workflow.js'
+import { loadHistoryForVendor } from '../sessions/history.js'
 import { getDiscussion } from '../discussions/store.js'
 import { getDelivery, insertIntentDelivery } from '../deliveries/store.js'
 import { normalizeBranchName } from './dependency-gate.js'
@@ -125,6 +127,7 @@ import { commitAndPush } from '../../git.js'
 import { getWorktreePath, removeIntentGitResources } from './worktree.js'
 import { resolveSpecFileAbs } from './specs-root.js'
 import {
+  getByC3Id,
   deleteByVendorId,
   updateRealRowTitle,
   upsertBoundRow,
@@ -1624,7 +1627,7 @@ export const setIntentAutomate: Handler<'set_intent_automate'> = (ctx, conn, msg
   setAutomate(msg.intentId, msg.automate)
   const proj = resolveWorkspaceRoot(req.workspaceName)!
   ctx.broadcastIntents(proj)
-  if (msg.automate) void markQueueDirty(proj)
+  void markQueueDirty(proj)
 }
 
 /**
@@ -1912,7 +1915,12 @@ export const startWorkflowHandler: Handler<'start_workflow'> = (ctx, conn, msg) 
     conn.send({ type: 'error', error: { code: 'intent.dbUnavailable' } })
     return
   }
-  ctx.broadcastWorkflow(startWorkflow(proj, getWorkflowHooks(), Date.now()))
+  const status = startWorkflow(proj, getWorkflowHooks(), Date.now())
+  if (!status) {
+    conn.send({ type: 'error', error: { code: 'intent.dbUnavailable' } })
+    return
+  }
+  ctx.broadcastWorkflow(status)
 }
 
 export const stopWorkflowHandler: Handler<'stop_workflow'> = (ctx, conn, msg) => {
@@ -1924,30 +1932,39 @@ export const stopWorkflowHandler: Handler<'stop_workflow'> = (ctx, conn, msg) =>
     })
     return
   }
-  ctx.broadcastWorkflow(stopWorkflow(proj))
+  const status = stopWorkflow(proj)
+  if (!status) {
+    conn.send({ type: 'error', error: { code: 'intent.dbUnavailable' } })
+    return
+  }
+  ctx.broadcastWorkflow(status)
 }
 
 /** Build the wire projection of a workspace queue's per-intent detail. */
 function queueDetailFrame(workspacePath: string, workspaceName: string): ServerToClient {
-  const detail = getQueueDetail(workspacePath)
-  const byId = new Map(listIntents(workspacePath).map((r) => [r.id, r]))
-  return {
-    type: 'queue_detail',
-    detail: {
-      workspaceName,
-      state: detail.state,
-      tickId: detail.tickId,
-      nextWakeupAt: detail.nextWakeupAt,
-      items: detail.items.map((item) => {
-        const req = byId.get(item.intentId)
-        return {
-          ...item,
-          status: req?.status ?? 'todo',
-          priority: req?.priority ?? 'P2',
-        }
-      }),
-    },
+  return { type: 'queue_detail', detail: { workspaceName, ...getQueueDetail(workspacePath) } }
+}
+
+export const getSchedulerTranscriptHandler: Handler<'get_scheduler_transcript'> = async (
+  _ctx,
+  conn,
+  msg,
+) => {
+  const ws = resolveWorkspaceRoot(msg.workspaceName)
+  if (!ws) {
+    conn.send({
+      type: 'error',
+      error: { code: 'workspace.unknown', params: { workspaceName: msg.workspaceName } },
+    })
+    return
   }
+  const sessionId = getQueueDetail(ws).schedulingSessionId
+  const row = sessionId ? getByC3Id(sessionId) : null
+  const items =
+    row?.bound && row.sessionKind === 'tool' && row.workspacePath === ws && row.vendorSessionId
+      ? await loadHistoryForVendor(row.vendor, ws, row.vendorSessionId).catch(() => [])
+      : []
+  conn.send({ type: 'scheduler_transcript', workspaceName: msg.workspaceName, sessionId, items })
 }
 
 export const getQueueDetailHandler: Handler<'get_queue_detail'> = (_ctx, conn, msg) => {
@@ -2005,17 +2022,29 @@ export const queueControlHandler: Handler<'queue_control'> = (ctx, conn, msg) =>
   }
 
   switch (msg.action) {
+    case 'check_now':
+    case 'rebuild_scheduler':
+      if (!requestQueueCheck(proj, msg.action === 'rebuild_scheduler')) {
+        conn.send({ type: 'error', error: { code: 'queue.checkUnavailable' } })
+        return
+      }
+      break
     case 'pause':
-      ctx.broadcastWorkflow(pauseWorkflow(proj))
+    case 'resume': {
+      const status = msg.action === 'pause' ? pauseWorkflow(proj) : resumeWorkflow(proj)
+      if (!status) {
+        conn.send({ type: 'error', error: { code: 'intent.dbUnavailable' } })
+        return
+      }
+      ctx.broadcastWorkflow(status)
       break
-    case 'resume':
-      ctx.broadcastWorkflow(resumeWorkflow(proj))
-      break
+    }
     case 'force_skip':
-      forceSkipIntent(proj, msg.intentId!, true)
-      break
     case 'unskip':
-      forceSkipIntent(proj, msg.intentId!, false)
+      if (!forceSkipIntent(proj, msg.intentId!, msg.action === 'force_skip')) {
+        conn.send({ type: 'error', error: { code: 'intent.dbUnavailable' } })
+        return
+      }
       break
     case 'unpark':
       if (!unparkIntent(proj, msg.intentId!)) {

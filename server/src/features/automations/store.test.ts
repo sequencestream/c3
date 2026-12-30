@@ -26,6 +26,7 @@ import {
   getExecutionLog,
   deleteAutomation,
   runningAutomationIdsForWorkspace,
+  runningAutomationSessionIdsForWorkspace,
   reconcileStuckRunningExecutions,
   RESTART_INTERRUPTED_ERROR,
 } from './store.js'
@@ -877,4 +878,8 @@ describe('reconcileStuckRunningExecutions', () => {
     })
     expect(reconcileStuckRunningExecutions(9_999)).toBe(0)
   })
+})
+
+it('allows startup recovery before the first session metadata row exists', () => {
+  expect(runningAutomationSessionIdsForWorkspace(proj)).toEqual([])
 })

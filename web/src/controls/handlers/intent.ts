@@ -21,6 +21,7 @@ export function buildIntentHandlers(
   | 'intent_sessions'
   | 'workflow_status'
   | 'queue_detail'
+  | 'scheduler_transcript'
   | 'sync_intent_pr_status_response'
 > {
   const {
@@ -319,6 +320,14 @@ export function buildIntentHandlers(
     },
     workflow_status: (_ctx, msg) => {
       automation.value = { ...automation.value, [msg.status.workspaceName]: msg.status }
+    },
+    scheduler_transcript: (_ctx, msg) => {
+      if (
+        ctx.queuePageOpen.value &&
+        ctx.intentsProject.value === msg.workspaceName &&
+        ctx.currentQueueDetail.value?.schedulingSessionId === msg.sessionId
+      )
+        ctx.schedulerTranscript.value = msg
     },
     queue_detail: (_ctx, msg) => {
       queueDetail.value = { ...queueDetail.value, [msg.detail.workspaceName]: msg.detail }

@@ -202,13 +202,17 @@ export function relayEngaged(r: RelayCandidateFacts): boolean {
   return true
 }
 
+export function queueCandidate(r: RelayCandidateFacts): boolean {
+  return (r.automate && (r.status === 'todo' || r.status === 'in_progress')) || relayEngaged(r)
+}
+
 /** Reconcile one workspace's queue. Pure. */
 export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput {
   const { now, tickId, control, intents, meta, gitBranchMode, sddEnabled } = input
 
-  const wakeups: number[] = []
+  let nextRetryAt: number | null = null
   const noteWake = (at: number | null): void => {
-    if (at !== null && at > now) wakeups.push(at)
+    if (at !== null && at > now && (nextRetryAt === null || at < nextRetryAt)) nextRetryAt = at
   }
   /**
    * The candidates that cleared every gate this pass, in selection order. Empty
@@ -296,7 +300,8 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
       state: outState,
       actions: filtered,
       decisions: aligned,
-      nextWakeupAt: wakeups.length > 0 ? Math.min(...wakeups) : now + QUEUE_TICK_MS,
+      nextRetryAt,
+      nextWakeupAt: nextRetryAt ?? now + QUEUE_TICK_MS,
       currentIntentId: outCurrent.intentId,
       currentSessionId: outCurrent.sessionId,
       awaitingPermission: outCurrent.awaitingPermission,
@@ -464,6 +469,43 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
     return !dependencyVerdict(intent, ctx).blocked
   }
 
+  const dependencyBlock = (
+    intent: QueueIntentFact,
+    deliveryContext: string | null,
+  ): GateResult | null => {
+    const verdict = dependencyVerdict(intent, deliveryContext)
+    if (verdict.blocked) {
+      const dep = verdict.dependency
+      if (verdict.reason === 'not_done') {
+        const status = byId.get(dep.id)?.status ?? 'unknown'
+        return {
+          eligible: false,
+          reason: 'blocked_dependency',
+          detail: `依赖「${dep.title}」尚未完成(${status})`,
+          wakeAt: null,
+        }
+      }
+      if (verdict.reason === 'delivery_not_delivered') {
+        return {
+          eligible: false,
+          reason: 'blocked_dependency_delivery',
+          detail: `依赖「${dep.title}」在交付「${verdict.delivery?.title ?? ''}」,该交付未合入主线`,
+          wakeAt: null,
+        }
+      }
+      return {
+        eligible: false,
+        reason: 'blocked_dependency_pr_unmerged',
+        detail:
+          verdict.reason === 'pr_unmerged'
+            ? `依赖「${dep.title}」在交付「${verdict.delivery?.title ?? ''}」中的 PR 未确认合并`
+            : `依赖「${dep.title}」的 PR 未确认合并`,
+        wakeAt: null,
+      }
+    }
+    return null
+  }
+
   const evaluate = (intent: QueueIntentFact): GateResult => {
     const m = metaOf(intent.id)
     if (m.parked || parkedThisPass.has(intent.id)) {
@@ -542,36 +584,8 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
         wakeAt: null,
       }
     }
-    const verdict = dependencyVerdict(intent, deliveryContext)
-    if (verdict.blocked) {
-      const dep = verdict.dependency
-      if (verdict.reason === 'not_done') {
-        const status = byId.get(dep.id)?.status ?? 'unknown'
-        return {
-          eligible: false,
-          reason: 'blocked_dependency',
-          detail: `依赖「${dep.title}」尚未完成(${status})`,
-          wakeAt: null,
-        }
-      }
-      if (verdict.reason === 'delivery_not_delivered') {
-        return {
-          eligible: false,
-          reason: 'blocked_dependency_delivery',
-          detail: `依赖「${dep.title}」在交付「${verdict.delivery?.title ?? ''}」,该交付未合入主线`,
-          wakeAt: null,
-        }
-      }
-      return {
-        eligible: false,
-        reason: 'blocked_dependency_pr_unmerged',
-        detail:
-          verdict.reason === 'pr_unmerged'
-            ? `依赖「${dep.title}」在交付「${verdict.delivery?.title ?? ''}」中的 PR 未确认合并`
-            : `依赖「${dep.title}」的 PR 未确认合并`,
-        wakeAt: null,
-      }
-    }
+    const blocked = dependencyBlock(intent, deliveryContext)
+    if (blocked) return blocked
     if (m.backoffUntil !== null && m.backoffUntil > now) {
       return {
         eligible: false,
@@ -601,11 +615,7 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
   const relayCandidateIds = new Set(
     intents.filter((r) => relayEngaged({ ...r, worktreeMode })).map((r) => r.id),
   )
-  const candidates = intents.filter(
-    (r) =>
-      (r.automate && (r.status === 'todo' || r.status === 'in_progress')) ||
-      relayCandidateIds.has(r.id),
-  )
+  const candidates = intents.filter((r) => queueCandidate({ ...r, worktreeMode }))
   candidates.sort(
     (a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority] || a.createdAt - b.createdAt,
   )
@@ -646,12 +656,7 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
   const eligible: QueueIntentFact[] = []
   const gateOf = new Map<string, GateResult>()
   const unmergedDepIds = new Set<string>()
-  for (const intent of candidates) {
-    if (autoUnparked.has(intent.id)) continue
-    const gate = evaluate(intent)
-    gateOf.set(intent.id, gate)
-    noteWake(gate.wakeAt)
-    if (gate.eligible) eligible.push(intent)
+  const noteDependencyRefresh = (intent: QueueIntentFact, gate: GateResult) => {
     // A stale PR row is the commonest false block, so a PR-shaped block schedules
     // a refresh. `blocked_dependency_delivery` never does: a delivery's status is
     // a local ledger fact, and no forge call can change it.
@@ -667,6 +672,14 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
         if (prStatus !== 'merged') unmergedDepIds.add(dep.id)
       }
     }
+  }
+  for (const intent of candidates) {
+    if (autoUnparked.has(intent.id)) continue
+    const gate = evaluate(intent)
+    gateOf.set(intent.id, gate)
+    noteWake(gate.wakeAt)
+    if (gate.eligible) eligible.push(intent)
+    noteDependencyRefresh(intent, gate)
   }
   eligibleOrder = eligible
 
@@ -703,6 +716,17 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
         machineApprovalEnabled: input.machineApprovalEnabled,
         specReviewRequired: input.specReviewRequired === true,
       })
+      // Spec authoring has the same dependency precondition as the manual
+      // launcher. Do not spend a scheduler turn, occupy a slot or count a
+      // failed attempt for a launch the server would necessarily refuse.
+      if (verdict.action === 'launch_spec') {
+        const blocked = dependencyBlock(intent, deliveryContextOf(intent) ?? null)
+        if (blocked) {
+          gateOf.set(intent.id, blocked)
+          noteDependencyRefresh(intent, blocked)
+          continue
+        }
+      }
       if (verdict.needsSlot && slotTaken) {
         specVerdictOf.set(intent.id, {
           action: 'wait',
@@ -918,7 +942,6 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
   // `blocked_concurrency_gate`; lowering the cap never cancels in-flight runs,
   // it only freezes new auto-dispatch until occupancy drops below it.
   const effectiveCap = sharedCheckout ? 1 : input.automationConcurrency
-  const capReached = occupied.size >= effectiveCap
 
   // ── PR review / fix relay ─────────────────────────────────────────────────
   // Every gate-clear relay candidate gets its sub-state decided here. Parking an
@@ -940,7 +963,9 @@ export function reconcileQueue(input: QueueReconcileInput): QueueReconcileOutput
       now,
       meta: metaOf(intent.id),
       alive: (id: string | null) => !!id && relayAlive.get(id) === true,
-      kernelAutoMerge: input.kernelAutoMerge !== false,
+      kernelAutoMerge:
+        input.kernelAutoMerge !== false &&
+        (input.requestedMergeIntentId === undefined || input.requestedMergeIntentId === intent.id),
     })
     if (verdict.action === 'merge_prs') {
       if (mergeStarted !== null) {

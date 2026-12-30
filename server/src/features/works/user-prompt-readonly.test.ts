@@ -6,12 +6,14 @@
  * 在写入消息、改运行状态、team push 或 `launchRun` 之前拒绝。其他 kind 的会话不受影响。
  */
 import { describe, expect, it, vi, afterEach } from 'vitest'
+import { isSchedulerConversation } from '../intents/queue-scheduler-store.js'
 import type { ServerToClient } from '@ccc/shared/protocol'
 import { ensureRuntime, removeRuntime, getRuntime } from '../../runs.js'
 import type { Conn } from '../../transport/handler-registry.js'
 import type { KernelContext } from '../../kernel/types.js'
 import { isReadOnlySessionKind, userPrompt } from './index.js'
 
+vi.mock('../intents/queue-scheduler-store.js', () => ({ isSchedulerConversation: vi.fn() }))
 const proj = '/abs/readonly-proj'
 const started: string[] = []
 
@@ -20,7 +22,7 @@ afterEach(() => {
   started.length = 0
 })
 
-function runtimeFor(sessionId: string, kind: 'spec_review' | 'spec' | 'work') {
+function runtimeFor(sessionId: string, kind: 'spec_review' | 'spec' | 'work' | 'tool') {
   const rt = ensureRuntime(sessionId, proj, 'default', [], kind)
   started.push(sessionId)
   return rt
@@ -107,4 +109,19 @@ describe('userPrompt — spec_review 只读门禁', () => {
     expect(sent).toEqual([])
     expect(launchRun).toHaveBeenCalledTimes(1)
   })
+})
+
+it('调度对话只有队列可以续跑，普通会话入口拒绝直接输入', async () => {
+  const rt = runtimeFor('sched', 'tool')
+  rt.publicSessionId = 'queue-agent'
+  vi.mocked(isSchedulerConversation).mockReturnValueOnce(true)
+  const { conn, sent } = fakeConn('sched')
+  const launchRun = vi.fn()
+  await userPrompt({ launchRun } as unknown as KernelContext, conn, {
+    type: 'user_prompt',
+    text: 'next',
+  })
+  expect(isSchedulerConversation).toHaveBeenCalledWith('queue-agent')
+  expect(sent).toEqual([{ type: 'error', error: { code: 'session.readOnly' } }])
+  expect(launchRun).not.toHaveBeenCalled()
 })

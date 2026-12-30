@@ -41,7 +41,7 @@
  * @module
  */
 
-import { spawnSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   accessSync,
@@ -57,6 +57,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
+import { promisify } from 'node:util'
 import { c3HomeDir } from '../config/index.js'
 import { readJsonFile, writeAtomic } from '../config/store.js'
 import { extractWithTar } from '../infra/archive.js'
@@ -228,6 +229,8 @@ export type ArapucaDownloader = (url: string, destFile: string) => Promise<void>
 /** Extract `archive` into the (already created) `destDir`. Injectable for tests. */
 export type ArapucaExtractor = (archive: string, destDir: string) => void
 
+const runCurl = promisify(execFile)
+
 /**
  * Default downloader — `fetch`, falling back to `curl`.
  *
@@ -240,20 +243,20 @@ export type ArapucaExtractor = (archive: string, destDir: string) => void
  */
 const httpDownload: ArapucaDownloader = async (url, destFile) => {
   try {
-    const res = await fetch(url, { redirect: 'follow' })
+    const res = await fetch(url, { redirect: 'follow', signal: AbortSignal.timeout(60_000) })
     if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`)
     writeFileSync(destFile, Buffer.from(await res.arrayBuffer()))
     return
   } catch (err) {
     const direct = err instanceof Error ? err.message : String(err)
-    const r = spawnSync('curl', ['-fsSL', '--retry', '2', '-o', destFile, url], {
-      encoding: 'utf-8',
-    })
-    if (r.error || r.status !== 0) {
-      const viaCurl = r.error
-        ? r.error.message
-        : `curl exited ${r.status} ${(r.stderr || '').trim()}`
-      throw new Error(`${direct}; ${viaCurl}`, { cause: err })
+    // A slow proxy must not block the server's event loop or queue deadlines.
+    try {
+      await runCurl('curl', ['-fsSL', '--retry', '2', '-o', destFile, url], {
+        timeout: 120_000,
+      })
+    } catch (fallback) {
+      const detail = fallback instanceof Error ? fallback.message : String(fallback)
+      throw new Error(`${direct}; ${detail}`, { cause: fallback })
     }
   }
 }

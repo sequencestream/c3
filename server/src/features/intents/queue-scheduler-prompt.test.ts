@@ -16,6 +16,6 @@ describe('buildQueueSchedulerPrompt', () => {
     expect(prompt).toContain('/ws/proj')
     expect(prompt).toContain('tick-1')
     expect(prompt).toContain('get_queue_state')
-    expect(prompt).toContain('complete_scheduling_round')
+    expect(prompt).toContain('sleep_until_next_check')
   })
 })

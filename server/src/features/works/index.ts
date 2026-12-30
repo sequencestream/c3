@@ -5,6 +5,7 @@
  * the user prompt launch. `(ctx, conn, msg)` signature; per-connection `viewing`
  * + delivery live on `conn`, shared services on `ctx`.
  */
+import { isSchedulerConversation } from '../intents/queue-scheduler-store.js'
 import { randomUUID } from 'node:crypto'
 import {
   PENDING_SESSION_PREFIX,
@@ -357,8 +358,9 @@ export const selectSession: Handler<'select_session'> = async (_ctx, conn, msg) 
           abs,
           getSessionMode(runtimeSessionId, getDefaultMode(abs, effectiveVendor)),
           await loadHistoryForVendor(effectiveVendor, abs, runtimeSessionId),
-          researchOwner ? 'discussion' : 'work',
+          researchOwner ? 'discussion' : projectionRow?.sessionKind === 'tool' ? 'tool' : 'work',
         )
+    if (projectionRow?.sessionKind === 'tool') rt.publicSessionId = projectionRow.c3Id
     if (researchOwner) rt.researchDiscussionId = researchOwner.id
     // Title-bar mode must be a catalog token for this vendor. Persisted
     // illegal values (e.g. Claude's `'default'` on a Cursor session) ignore
@@ -570,7 +572,10 @@ export const userPrompt: Handler<'user_prompt'> = async (ctx, conn, msg) => {
   // appended, no status change, no team push, no launch/resume). Placed ahead of
   // every other branch so a forged prompt on a live or cold review session, from
   // any current or future entry point, lands here.
-  if (isReadOnlySessionKind(rt.sessionKind)) {
+  if (
+    isReadOnlySessionKind(rt.sessionKind) ||
+    (rt.sessionKind === 'tool' && rt.publicSessionId && isSchedulerConversation(rt.publicSessionId))
+  ) {
     conn.send({ type: 'error', error: { code: 'session.readOnly' } })
     return
   }
